@@ -21,7 +21,7 @@ void testTimerRecord() {
     startTime: DateTime.now(),
     duration: 3661, // 1小时1分1秒
     date: '2025-08-14',
-    description: '测试任务',
+    tags: ['测试任务'],
   );
   
   print('   - 格式化时长: ${record.formattedDuration}');
@@ -29,7 +29,7 @@ void testTimerRecord() {
   
   final map = record.toMap();
   final recordFromMap = TimerRecord.fromMap(map);
-  print('   - 从Map恢复: ${recordFromMap.description}');
+  print('   - 从Map恢复: ${recordFromMap.tags}');
   
   print('✅ TimerRecord测试通过\n');
 }
@@ -43,9 +43,9 @@ void testTimerProvider() {
   print('   - 初始状态: ${provider.formattedTime}');
   print('   - 是否运行: ${provider.isRunning}');
   
-  // 测试描述设置
-  provider.setDescription('测试计时');
-  print('   - 设置描述: ${provider.description}');
+  // 测试标签设置
+  provider.setTags(['测试计时']);
+  print('   - 设置标签: ${provider.tags}');
   
   // 测试开始计时
   provider.startTimer();

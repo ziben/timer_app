@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
-import '../providers/timer_provider.dart';
+import 'package:provider/provider.dart';
+
 import '../models/timer_record.dart';
+import '../providers/timer_provider.dart';
 import '../services/database_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/liquid_glass.dart';
 
 class TimerScreen extends StatefulWidget {
   const TimerScreen({super.key});
@@ -13,10 +16,13 @@ class TimerScreen extends StatefulWidget {
 }
 
 class _TimerScreenState extends State<TimerScreen> {
-  final TextEditingController _descriptionController = TextEditingController();
+  final TextEditingController _tagController = TextEditingController();
   final DatabaseService _databaseService = DatabaseService.instance;
+
   List<TimerRecord> _todayRecords = [];
   bool _isLoadingRecords = false;
+  bool _isAddingTag = false;
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -26,322 +32,628 @@ class _TimerScreenState extends State<TimerScreen> {
 
   @override
   void dispose() {
-    _descriptionController.dispose();
+    _tagController.dispose();
     super.dispose();
   }
 
   Future<void> _loadTodayRecords() async {
-    setState(() {
-      _isLoadingRecords = true;
-    });
-    
-    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final records = await _databaseService.getRecordsByDate(today);
-    
-    setState(() {
-      _todayRecords = records;
-      _isLoadingRecords = false;
-    });
+    if (mounted) {
+      setState(() {
+        _isLoadingRecords = true;
+        _errorMessage = null;
+      });
+    }
+
+    try {
+      final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final records = await _databaseService.getRecordsByDate(today);
+      if (!mounted) return;
+
+      setState(() {
+        _todayRecords = records;
+        _isLoadingRecords = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _errorMessage = '今天的记录加载失败，请稍后重试。';
+        _isLoadingRecords = false;
+      });
+      debugPrint('加载今日记录失败: $error');
+    }
   }
 
-  String _formatTime(DateTime dateTime) {
-    return DateFormat('HH:mm').format(dateTime);
+  void _addCustomTag(TimerProvider timerProvider) {
+    final value = _tagController.text.trim();
+    if (value.isNotEmpty && !timerProvider.tags.contains(value)) {
+      timerProvider.setTags([...timerProvider.tags, value]);
+    }
+    _tagController.clear();
+    setState(() => _isAddingTag = false);
+  }
+
+  Future<void> _stopTimer(TimerProvider timerProvider) async {
+    await timerProvider.stopTimer();
+    await _loadTodayRecords();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('计时器'),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+      backgroundColor: AppColors.canvas,
+      body: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(child: _buildTopBar()),
+          SliverToBoxAdapter(
+            child: Consumer<TimerProvider>(
+              builder: (context, timerProvider, child) {
+                return _buildTimerContent(timerProvider);
+              },
+            ),
+          ),
+          if (_errorMessage != null)
+            SliverToBoxAdapter(child: _buildErrorMessage()),
+          SliverToBoxAdapter(child: _buildRecordsHeader()),
+          _buildRecordsList(),
+          const SliverPadding(
+            padding: EdgeInsets.only(bottom: 120),
+          ),
+        ],
       ),
-      body: Consumer<TimerProvider>(
-        builder: (context, timerProvider, child) {
-          return Column(
+    );
+  }
+
+  Widget _buildTopBar() {
+    final dateLabel = DateFormat(
+      'M月d日 EEEE',
+      'zh_CN',
+    ).format(DateTime.now());
+
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+        child: LiquidGlassSurface(
+          borderRadius: BorderRadius.circular(26),
+          padding: const EdgeInsets.fromLTRB(18, 9, 8, 9),
+          semanticLabel: '计时器工具栏',
+          child: Row(
             children: [
-              // 计时器主界面 - 使用Expanded
               Expanded(
-                flex: 3,
-                child: Container(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 计时显示
-                    Container(
-                      padding: const EdgeInsets.all(24.0),
-                      decoration: BoxDecoration(
-                        color: Colors.blue.shade50,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.blue.shade200, width: 2),
-                      ),
-                      child: Text(
-                        timerProvider.formattedTime,
-                        style: const TextStyle(
-                          fontSize: 42,
-                          fontWeight: FontWeight.bold,
-                          fontFamily: 'monospace',
-                        ),
-                      ),
+                    Text(
+                      '今天',
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    const SizedBox(height: 24),
-                      
-                    // 描述输入框
-                    TextField(
-                      controller: _descriptionController,
-                      decoration: const InputDecoration(
-                        labelText: '任务描述（可选）',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.description),
-                      ),
-                      onChanged: (value) {
-                        timerProvider.setDescription(value);
-                      },
-                      enabled: !timerProvider.isRunning,
-                    ),
-                    const SizedBox(height: 24),
-                      
-                    // 控制按钮
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        // 开始/暂停按钮
-                        ElevatedButton.icon(
-                          onPressed: () {
-                            if (!timerProvider.isRunning && timerProvider.elapsedSeconds == 0) {
-                              timerProvider.startTimer();
-                            } else if (timerProvider.isRunning) {
-                              timerProvider.pauseTimer();
-                            } else {
-                              timerProvider.resumeTimer();
-                            }
-                          },
-                          icon: Icon(
-                            timerProvider.isRunning 
-                                ? Icons.pause 
-                                : Icons.play_arrow,
-                          ),
-                          label: Text(
-                            timerProvider.isRunning 
-                                ? '暂停' 
-                                : (timerProvider.elapsedSeconds > 0 ? '继续' : '开始'),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: timerProvider.isRunning 
-                                ? Colors.orange 
-                                : Colors.green,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20, 
-                              vertical: 12,
-                            ),
-                          ),
-                        ),
-                        
-                        // 停止按钮
-                        ElevatedButton.icon(
-                          onPressed: timerProvider.elapsedSeconds > 0
-                              ? () async {
-                                  await timerProvider.stopTimer();
-                                  _descriptionController.clear();
-                                  _loadTodayRecords(); // 刷新当天记录
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('计时记录已保存'),
-                                        backgroundColor: Colors.green,
-                                      ),
-                                    );
-                                  }
-                                }
-                              : null,
-                          icon: const Icon(Icons.stop),
-                          label: const Text('停止'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.red,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20, 
-                              vertical: 12,
-                            ),
-                          ),
-                        ),
-                        
-                        // 重置按钮
-                        ElevatedButton.icon(
-                          onPressed: timerProvider.elapsedSeconds > 0 && !timerProvider.isRunning
-                              ? () {
-                                  timerProvider.resetTimer();
-                                  _descriptionController.clear();
-                                }
-                              : null,
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('重置'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.grey,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20, 
-                              vertical: 12,
-                            ),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 2),
+                    Text(
+                      dateLabel,
+                      style: Theme.of(context).textTheme.bodyMedium,
                     ),
                   ],
                 ),
-                ),
               ),
-              
-              // 当天记录显示区域
-              Expanded(
-                flex: 2,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade50,
-                    border: Border(
-                      top: BorderSide(color: Colors.grey.shade300),
-                    ),
+              GlassIconButton(
+                icon: Icons.refresh_rounded,
+                tooltip: '刷新今日记录',
+                onPressed: _loadTodayRecords,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTimerContent(TimerProvider timerProvider) {
+    final status = timerProvider.isRunning
+        ? '正在专注'
+        : timerProvider.startTime != null
+            ? '已暂停'
+            : '准备开始';
+    final statusColor = timerProvider.isRunning
+        ? AppColors.success
+        : timerProvider.startTime != null
+            ? AppColors.warm
+            : AppColors.muted;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+      child: Column(
+        children: [
+          _buildTimerModeControls(timerProvider),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(22, 28, 22, 22),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(color: AppColors.line),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.ink.withValues(alpha: 0.06),
+                  blurRadius: 28,
+                  offset: const Offset(0, 14),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                Text(
+                  timerProvider.formattedTime,
+                  semanticsLabel: timerProvider.isCountdown
+                      ? '剩余 ${timerProvider.formattedTime}'
+                      : '已计时 ${timerProvider.formattedTime}',
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 64,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -2,
+                    height: 1,
+                    fontFeatures: [FontFeature.tabularFigures()],
                   ),
-                  child: Column(
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      // 标题栏
                       Container(
-                        padding: const EdgeInsets.all(16),
-                        child: Row(
-                          children: [
-                            Icon(Icons.today, color: Colors.blue.shade700),
-                            const SizedBox(width: 8),
-                            Text(
-                              '今日计时记录',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.blue.shade700,
-                              ),
-                            ),
-                            const Spacer(),
-                            if (!_isLoadingRecords)
-                              Text(
-                                '共 ${_todayRecords.length} 条',
-                                style: TextStyle(
-                                  color: Colors.grey.shade600,
-                                  fontSize: 14,
-                                ),
-                              ),
-                          ],
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: statusColor,
+                          shape: BoxShape.circle,
                         ),
                       ),
-                      
-                      // 记录列表
-                      Expanded(
-                        child: _isLoadingRecords
-                            ? const Center(child: CircularProgressIndicator())
-                            : _todayRecords.isEmpty
-                                ? Center(
-                                    child: Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          Icons.timer_off,
-                                          size: 48,
-                                          color: Colors.grey.shade400,
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          '今天还没有计时记录',
-                                          style: TextStyle(
-                                            color: Colors.grey.shade600,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                : ListView.builder(
-                                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                                    itemCount: _todayRecords.length,
-                                    itemBuilder: (context, index) {
-                                      final record = _todayRecords[index];
-                                      return Card(
-                                        margin: const EdgeInsets.only(bottom: 8),
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(12),
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              // 时间和持续时间信息
-                                              Row(
-                                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                children: [
-                                                  Flexible(
-                                                    child: Text(
-                                                      '${_formatTime(record.startTime)} - ${record.endTime != null ? _formatTime(record.endTime!) : "进行中"}',
-                                                      style: const TextStyle(
-                                                        fontSize: 14,
-                                                        fontWeight: FontWeight.bold,
-                                                      ),
-                                                      overflow: TextOverflow.ellipsis,
-                                                    ),
-                                                  ),
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 2,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color: record.duration >= 15 ? Colors.green.shade100 : Colors.orange.shade100,
-                                                      borderRadius: BorderRadius.circular(12),
-                                                    ),
-                                                    child: Text(
-                                                      record.formattedDuration,
-                                                      style: TextStyle(
-                                                        fontSize: 12,
-                                                        color: record.duration >= 15 ? Colors.green.shade700 : Colors.orange.shade700,
-                                                        fontWeight: FontWeight.bold,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              
-                                              // 描述信息
-                                              if (record.description != null && record.description!.isNotEmpty) ...[
-                                                const SizedBox(height: 8),
-                                                Text(
-                                                  record.description!,
-                                                  style: const TextStyle(fontSize: 14),
-                                                  maxLines: 2,
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
-                                              ] else ...[
-                                                const SizedBox(height: 4),
-                                                Text(
-                                                  '无描述',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    color: Colors.grey.shade500,
-                                                    fontStyle: FontStyle.italic,
-                                                  ),
-                                                ),
-                                              ],
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                      const SizedBox(width: 7),
+                      Text(
+                        status,
+                        style: TextStyle(
+                          color: statusColor,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 24),
+                _buildControlButtons(timerProvider),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          _buildTagSection(timerProvider),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTimerModeControls(TimerProvider timerProvider) {
+    final locked = timerProvider.isRunning || timerProvider.startTime != null;
+    final durations = <int>[5, 15, 25, 45, 60];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.76),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '计时方式',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const Spacer(),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment<bool>(
+                    value: false,
+                    label: Text('正计时'),
+                    icon: Icon(Icons.timer_outlined, size: 16),
+                  ),
+                  ButtonSegment<bool>(
+                    value: true,
+                    label: Text('倒计时'),
+                    icon: Icon(Icons.hourglass_bottom_rounded, size: 16),
+                  ),
+                ],
+                selected: {timerProvider.isCountdown},
+                onSelectionChanged: locked
+                    ? null
+                    : (selection) {
+                        timerProvider.setCountdownMode(selection.first);
+                      },
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
               ),
             ],
-          );
+          ),
+          if (timerProvider.isCountdown) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final minutes in durations)
+                  ChoiceChip(
+                    label: Text('$minutes 分钟'),
+                    selected:
+                        timerProvider.countdownDurationSeconds == minutes * 60,
+                    onSelected: locked
+                        ? null
+                        : (_) =>
+                            timerProvider.setCountdownDuration(minutes * 60),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControlButtons(TimerProvider timerProvider) {
+    final startAction = timerProvider.isRunning
+        ? () => timerProvider.pauseTimer()
+        : timerProvider.startTime == null
+            ? () => timerProvider.startTimer()
+            : () => timerProvider.resumeTimer();
+    final startLabel = timerProvider.isRunning
+        ? '暂停'
+        : timerProvider.startTime == null
+            ? '开始计时'
+            : '继续计时';
+    final startIcon = timerProvider.isRunning
+        ? Icons.pause_rounded
+        : Icons.play_arrow_rounded;
+
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        GlassActionButton(
+          label: startLabel,
+          icon: startIcon,
+          onPressed: startAction,
+          tint: timerProvider.isRunning
+              ? AppColors.warmSoft
+              : AppColors.accentSoft,
+          foregroundColor:
+              timerProvider.isRunning ? AppColors.ink : AppColors.accentStrong,
+          isPrimary: true,
+        ),
+        GlassActionButton(
+          label: '停止并保存',
+          icon: Icons.stop_rounded,
+          onPressed: timerProvider.startTime == null
+              ? null
+              : () => _stopTimer(timerProvider),
+          tint: AppColors.dangerSoft,
+          foregroundColor: AppColors.danger,
+        ),
+        GlassIconButton(
+          icon: Icons.restart_alt_rounded,
+          tooltip: '重置当前计时',
+          onPressed:
+              timerProvider.elapsedSeconds > 0 && !timerProvider.isRunning
+                  ? () {
+                      timerProvider.resetTimer();
+                      _tagController.clear();
+                    }
+                  : null,
+          tint: AppColors.surface,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTagSection(TimerProvider timerProvider) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '这段时间做什么？',
+                  style: TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                '可选',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ],
+          ),
+          if (timerProvider.tags.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: timerProvider.tags
+                  .map(
+                    (tag) => InputChip(
+                      label: Text(tag),
+                      onDeleted: () {
+                        final tags = List<String>.from(timerProvider.tags)
+                          ..remove(tag);
+                        timerProvider.setTags(tags);
+                      },
+                      backgroundColor: AppColors.accentSoft,
+                      deleteIconColor: AppColors.accentStrong,
+                      labelStyle: const TextStyle(
+                        color: AppColors.accentStrong,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      side: BorderSide.none,
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ...timerProvider.presetTags
+                  .where((tag) => !timerProvider.tags.contains(tag))
+                  .map(
+                    (tag) => FilterChip(
+                      label: Text(tag),
+                      selected: false,
+                      onSelected: (_) {
+                        timerProvider.setTags([...timerProvider.tags, tag]);
+                      },
+                      backgroundColor: AppColors.canvas,
+                      side: const BorderSide(color: AppColors.line),
+                      labelStyle: const TextStyle(
+                        color: AppColors.muted,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              if (_isAddingTag)
+                SizedBox(
+                  width: 170,
+                  child: TextField(
+                    controller: _tagController,
+                    autofocus: true,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _addCustomTag(timerProvider),
+                    decoration: InputDecoration(
+                      hintText: '输入标签',
+                      isDense: true,
+                      suffixIcon: IconButton(
+                        tooltip: '完成',
+                        onPressed: () => _addCustomTag(timerProvider),
+                        icon: const Icon(Icons.check_rounded),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                GlassActionButton(
+                  label: '自定义标签',
+                  icon: Icons.add_rounded,
+                  onPressed: () => setState(() => _isAddingTag = true),
+                  tint: AppColors.surface,
+                  foregroundColor: AppColors.accentStrong,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorMessage() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.dangerSoft,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.danger.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline_rounded, color: AppColors.danger),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _errorMessage!,
+                style: const TextStyle(
+                  color: AppColors.danger,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: '关闭提示',
+              onPressed: () => setState(() => _errorMessage = null),
+              icon: const Icon(Icons.close_rounded, color: AppColors.danger),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRecordsHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Text(
+              '今天的记录',
+              style: TextStyle(
+                color: AppColors.ink,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.3,
+              ),
+            ),
+          ),
+          if (!_isLoadingRecords)
+            Text(
+              '${_todayRecords.length} 次',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecordsList() {
+    if (_isLoadingRecords) {
+      return const SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.all(28),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
+
+    if (_todayRecords.isEmpty) {
+      return const SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
+          child: Text(
+            '完成第一次计时后，记录会显示在这里。',
+            style: TextStyle(
+              color: AppColors.muted,
+              fontSize: 15,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverList.builder(
+        itemCount: _todayRecords.length,
+        itemBuilder: (context, index) {
+          return _buildRecordCard(_todayRecords[index]);
         },
       ),
     );
+  }
+
+  Widget _buildRecordCard(TimerRecord record) {
+    final durationColor =
+        record.duration >= 15 ? AppColors.success : AppColors.warm;
+    final durationBackground =
+        record.duration >= 15 ? AppColors.successSoft : AppColors.warmSoft;
+    final endTime =
+        record.endTime == null ? '进行中' : _formatTime(record.endTime!);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: AppColors.accentSoft,
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: const Icon(
+              Icons.timelapse_rounded,
+              color: AppColors.accentStrong,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${_formatTime(record.startTime)} — $endTime',
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (record.tags != null && record.tags!.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Text(
+                    record.tags!.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: durationBackground,
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              record.formattedDuration,
+              style: TextStyle(
+                color: durationColor,
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatTime(DateTime dateTime) {
+    return DateFormat('HH:mm').format(dateTime);
   }
 }

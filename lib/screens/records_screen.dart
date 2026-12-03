@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/timer_record.dart';
 import '../services/database_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/liquid_glass.dart';
 
 class RecordsScreen extends StatefulWidget {
   const RecordsScreen({super.key});
@@ -28,14 +30,14 @@ class _RecordsScreenState extends State<RecordsScreen> {
     setState(() {
       _isLoading = true;
     });
-    
+
     List<TimerRecord> records;
     if (_selectedDate != null) {
       records = await _databaseService.getRecordsByDate(_selectedDate!);
     } else {
       records = await _databaseService.getAllRecords();
     }
-    
+
     // 按日期分组
     Map<String, List<TimerRecord>> grouped = {};
     for (var record in records) {
@@ -45,16 +47,17 @@ class _RecordsScreenState extends State<RecordsScreen> {
       }
       grouped[date]!.add(record);
     }
-    
+
     // 初始化展开状态 - 默认展开今天和昨天
     Map<String, bool> expandedStates = {};
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final yesterday = DateFormat('yyyy-MM-dd').format(DateTime.now().subtract(const Duration(days: 1)));
-    
+    final yesterday = DateFormat('yyyy-MM-dd')
+        .format(DateTime.now().subtract(const Duration(days: 1)));
+
     for (String date in grouped.keys) {
       expandedStates[date] = date == today || date == yesterday;
     }
-    
+
     setState(() {
       _records = records;
       _groupedRecords = grouped;
@@ -70,7 +73,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
       firstDate: DateTime(2020),
       lastDate: DateTime.now(),
     );
-    
+
     if (picked != null) {
       setState(() {
         _selectedDate = DateFormat('yyyy-MM-dd').format(picked);
@@ -133,7 +136,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
     final recordDate = DateTime(date.year, date.month, date.day);
-    
+
     if (recordDate == today) {
       return '今天 (${DateFormat('MM-dd').format(date)})';
     } else if (recordDate == yesterday) {
@@ -151,7 +154,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     final hours = seconds ~/ 3600;
     final minutes = (seconds % 3600) ~/ 60;
     final secs = seconds % 60;
-    
+
     if (hours > 0) {
       return '${hours}小时${minutes}分钟${secs}秒';
     } else if (minutes > 0) {
@@ -164,7 +167,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
   Widget _buildGroupedRecordList() {
     final sortedDates = _groupedRecords.keys.toList()
       ..sort((a, b) => b.compareTo(a)); // 按日期降序排列
-    
+
     return ListView.builder(
       padding: const EdgeInsets.all(16),
       itemCount: sortedDates.length,
@@ -173,7 +176,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
         final records = _groupedRecords[date]!;
         final totalDuration = _getTotalDurationForDate(records);
         final isExpanded = _expandedDates[date] ?? false;
-        
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -187,7 +190,8 @@ class _RecordsScreenState extends State<RecordsScreen> {
               borderRadius: BorderRadius.circular(8),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                padding:
+                    const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
                 margin: const EdgeInsets.only(bottom: 8),
                 decoration: BoxDecoration(
                   color: Colors.blue.shade50,
@@ -203,7 +207,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
                       size: 24,
                     ),
                     const SizedBox(width: 8),
-                    
+
                     // 日期文本
                     Expanded(
                       child: Text(
@@ -215,10 +219,11 @@ class _RecordsScreenState extends State<RecordsScreen> {
                         ),
                       ),
                     ),
-                    
+
                     // 统计信息
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
                         color: Colors.orange.shade100,
                         borderRadius: BorderRadius.circular(12),
@@ -236,12 +241,12 @@ class _RecordsScreenState extends State<RecordsScreen> {
                 ),
               ),
             ),
-            
+
             // 该日期的记录列表 - 根据展开状态显示
             if (isExpanded) ...[
               ...records.map((record) => _buildRecordCard(record)),
             ],
-            
+
             const SizedBox(height: 16),
           ],
         );
@@ -272,18 +277,17 @@ class _RecordsScreenState extends State<RecordsScreen> {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.play_arrow, 
-                         color: Colors.green.shade600, size: 20),
-                    const SizedBox(width: 4),
+                    Icon(Icons.play_arrow,
+                        color: Colors.green.shade600, size: 20),
+                    const SizedBox(width: 2),
                     Text(
                       '开始: ${_formatDateTime(record.startTime)}',
                       style: const TextStyle(fontSize: 14),
                     ),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: 8),
                     if (record.endTime != null) ...[
-                      Icon(Icons.stop, 
-                           color: Colors.red.shade600, size: 20),
-                      const SizedBox(width: 4),
+                      Icon(Icons.stop, color: Colors.red.shade600, size: 20),
+                      const SizedBox(width: 2),
                       Text(
                         '结束: ${_formatDateTime(record.endTime!)}',
                         style: const TextStyle(fontSize: 14),
@@ -313,8 +317,8 @@ class _RecordsScreenState extends State<RecordsScreen> {
               ],
             ),
             const SizedBox(height: 8),
-            
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -322,46 +326,52 @@ class _RecordsScreenState extends State<RecordsScreen> {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: record.duration >= 15 ? Colors.green.shade100 : Colors.orange.shade100,
+                    color: record.duration >= 15
+                        ? Colors.green.shade100
+                        : Colors.orange.shade100,
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.timer, 
-                           color: record.duration >= 15 ? Colors.green.shade700 : Colors.orange.shade700, 
-                           size: 16),
+                      Icon(Icons.timer,
+                          color: record.duration >= 15
+                              ? Colors.green.shade700
+                              : Colors.orange.shade700,
+                          size: 16),
                       const SizedBox(width: 4),
                       Text(
                         record.formattedDuration,
                         style: TextStyle(
-                          color: record.duration >= 15 ? Colors.green.shade700 : Colors.orange.shade700,
+                          color: record.duration >= 15
+                              ? Colors.green.shade700
+                              : Colors.orange.shade700,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                     ],
                   ),
                 ),
+                if (record.tags != null && record.tags!.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: record.tags!
+                          .map((tag) => Chip(
+                                label: Text(tag),
+                                backgroundColor: Colors.blue.shade100,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                visualDensity: VisualDensity.compact,
+                              ))
+                          .toList(),
+                    ),
+                  ),
+                ],
               ],
             ),
-            
-            if (record.description != null && record.description!.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  record.description!,
-                  style: const TextStyle(
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -371,50 +381,80 @@ class _RecordsScreenState extends State<RecordsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('计时记录'),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        actions: [
-          if (_selectedDate != null)
-            IconButton(
-              icon: const Icon(Icons.clear),
-              onPressed: _clearDateFilter,
-              tooltip: '清除日期筛选',
-            ),
-          IconButton(
-            icon: const Icon(Icons.calendar_today),
-            onPressed: _selectDate,
-            tooltip: '选择日期',
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadRecords,
-          ),
-        ],
-      ),
+      backgroundColor: AppColors.canvas,
       body: Column(
         children: [
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: LiquidGlassSurface(
+                borderRadius: BorderRadius.circular(26),
+                padding: const EdgeInsets.fromLTRB(18, 9, 8, 9),
+                semanticLabel: '记录工具栏',
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '记录',
+                        style: TextStyle(
+                          color: AppColors.ink,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (_selectedDate != null)
+                      GlassIconButton(
+                        icon: Icons.filter_alt_off_rounded,
+                        tooltip: '清除日期筛选',
+                        onPressed: _clearDateFilter,
+                        tint: AppColors.warmSoft,
+                        foregroundColor: AppColors.ink,
+                      ),
+                    GlassIconButton(
+                      icon: Icons.calendar_month_rounded,
+                      tooltip: '选择日期',
+                      onPressed: _selectDate,
+                    ),
+                    GlassIconButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: '刷新记录',
+                      onPressed: _loadRecords,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           // 筛选提示
           if (_selectedDate != null)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              color: Colors.blue.shade50,
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.accentSoft,
+                borderRadius: BorderRadius.circular(18),
+              ),
               child: Row(
                 children: [
-                  Icon(Icons.filter_list, color: Colors.blue.shade700),
+                  const Icon(Icons.filter_list_rounded,
+                      color: AppColors.accentStrong),
                   const SizedBox(width: 8),
-                  Text(
-                    '筛选日期: $_selectedDate',
-                    style: TextStyle(
-                      color: Colors.blue.shade700,
-                      fontWeight: FontWeight.bold,
+                  Expanded(
+                    child: Text(
+                      '筛选日期: $_selectedDate',
+                      style: const TextStyle(
+                        color: AppColors.accentStrong,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          
+
           // 记录列表
           Expanded(
             child: _isLoading
@@ -439,15 +479,15 @@ class _RecordsScreenState extends State<RecordsScreen> {
                             ),
                             const SizedBox(height: 8),
                             const Text(
-                              '开始计时后记录会显示在这里',
-                              style: TextStyle(color: Colors.grey),
+                              '完成第一次计时后，记录会显示在这里。',
+                              style: TextStyle(color: AppColors.muted),
                             ),
                           ],
                         ),
                       )
                     : RefreshIndicator(
                         onRefresh: _loadRecords,
-                        child: _selectedDate != null 
+                        child: _selectedDate != null
                             ? _buildRecordList(_records)
                             : _buildGroupedRecordList(),
                       ),

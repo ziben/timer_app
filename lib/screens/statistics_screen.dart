@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+
 import '../services/database_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/liquid_glass.dart';
 
 class StatisticsScreen extends StatefulWidget {
   const StatisticsScreen({super.key});
@@ -13,6 +16,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   final DatabaseService _databaseService = DatabaseService.instance;
   Map<String, int> _dailyStats = {};
   bool _isLoading = true;
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -23,191 +27,286 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   Future<void> _loadStats() async {
     setState(() {
       _isLoading = true;
+      _errorMessage = null;
     });
-    
-    final stats = await _databaseService.getDailyStats();
-    setState(() {
-      _dailyStats = stats;
-      _isLoading = false;
-    });
+    try {
+      final stats = await _databaseService.getDailyStats();
+      if (!mounted) return;
+      setState(() {
+        _dailyStats = stats;
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = '统计数据加载失败，请稍后重试。';
+        _isLoading = false;
+      });
+      debugPrint('加载统计失败: $error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalDuration = _dailyStats.values.fold<int>(
+      0,
+      (sum, duration) => sum + duration,
+    );
+
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      body: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(child: _buildTopBar()),
+          if (_isLoading)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_errorMessage != null)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: _buildStateMessage(_errorMessage!),
+            )
+          else if (_dailyStats.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: _EmptyStats(),
+            )
+          else ...[
+            SliverToBoxAdapter(child: _buildOverview(totalDuration)),
+            SliverToBoxAdapter(child: _buildSectionTitle()),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+              sliver: SliverList.builder(
+                itemCount: _dailyStats.length,
+                itemBuilder: (context, index) {
+                  final entry = _dailyStats.entries.elementAt(index);
+                  return _buildDailyRow(entry.key, entry.value);
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: LiquidGlassSurface(
+          borderRadius: BorderRadius.circular(26),
+          padding: const EdgeInsets.fromLTRB(18, 9, 8, 9),
+          semanticLabel: '统计工具栏',
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '统计',
+                  style: TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              GlassIconButton(
+                icon: Icons.refresh_rounded,
+                tooltip: '刷新统计',
+                onPressed: _loadStats,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOverview(int totalDuration) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(22),
+        decoration: BoxDecoration(
+          color: AppColors.ink,
+          borderRadius: BorderRadius.circular(28),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.ink.withValues(alpha: 0.18),
+              blurRadius: 26,
+              offset: const Offset(0, 12),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '累计专注',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  Text(
+                    _formatDuration(totalDuration),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 32,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.8,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '覆盖 ${_dailyStats.length} 天',
+                    style: const TextStyle(color: Colors.white60),
+                  ),
+                ],
+              ),
+            ),
+            LiquidGlassSurface(
+              borderRadius: BorderRadius.circular(20),
+              tint: AppColors.accent,
+              padding: const EdgeInsets.all(14),
+              child: const Icon(
+                Icons.insights_rounded,
+                color: Colors.white,
+                size: 28,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionTitle() {
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+      child: Text(
+        '按天查看',
+        style: TextStyle(
+          color: AppColors.ink,
+          fontSize: 20,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDailyRow(String date, int duration) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.accentSoft,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Icon(
+              Icons.calendar_today_rounded,
+              color: AppColors.accentStrong,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _formatDate(date),
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(date, style: Theme.of(context).textTheme.bodyMedium),
+              ],
+            ),
+          ),
+          Text(
+            _formatDuration(duration),
+            style: const TextStyle(
+              color: AppColors.accentStrong,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStateMessage(String message) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          message,
+          style: const TextStyle(
+            color: AppColors.danger,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
   }
 
   String _formatDuration(int seconds) {
     final hours = seconds ~/ 3600;
     final minutes = (seconds % 3600) ~/ 60;
     final secs = seconds % 60;
-    
-    if (hours > 0) {
-      return '${hours}h ${minutes}m ${secs}s';
-    } else if (minutes > 0) {
-      return '${minutes}m ${secs}s';
-    } else {
-      return '${secs}s';
-    }
+    if (hours > 0) return '$hours小时$minutes分';
+    if (minutes > 0) return '$minutes分$secs秒';
+    return '$secs秒';
   }
 
   String _formatDate(String dateStr) {
     try {
-      final date = DateTime.parse(dateStr);
-      return DateFormat('MM月dd日 EEEE', 'zh_CN').format(date);
-    } catch (e) {
+      return DateFormat(
+        'MM月dd日 EEEE',
+        'zh_CN',
+      ).format(DateTime.parse(dateStr));
+    } catch (_) {
       return dateStr;
     }
   }
+}
+
+class _EmptyStats extends StatelessWidget {
+  const _EmptyStats();
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('统计汇总'),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadStats,
-          ),
-        ],
+    return const Center(
+      child: Padding(
+        padding: EdgeInsets.all(24),
+        child: Text(
+          '完成第一次计时后，这里会显示你的专注趋势。',
+          style: TextStyle(color: AppColors.muted, fontSize: 15),
+        ),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _dailyStats.isEmpty
-              ? const Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.bar_chart,
-                        size: 64,
-                        color: Colors.grey,
-                      ),
-                      SizedBox(height: 16),
-                      Text(
-                        '暂无统计数据',
-                        style: TextStyle(
-                          fontSize: 18,
-                          color: Colors.grey,
-                        ),
-                      ),
-                      SizedBox(height: 8),
-                      Text(
-                        '开始计时后这里会显示统计信息',
-                        style: TextStyle(
-                          color: Colors.grey,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: _loadStats,
-                  child: Column(
-                    children: [
-                      // 总览卡片
-                      Container(
-                        margin: const EdgeInsets.all(16),
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [Colors.blue.shade400, Colors.blue.shade600],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.blue.withOpacity(0.3),
-                              blurRadius: 8,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          children: [
-                            const Text(
-                              '总计时间',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _formatDuration(
-                                _dailyStats.values.fold(0, (sum, duration) => sum + duration),
-                              ),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 32,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              '共 ${_dailyStats.length} 天',
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      
-                      // 每日统计列表
-                      Expanded(
-                        child: ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: _dailyStats.length,
-                          itemBuilder: (context, index) {
-                            final entry = _dailyStats.entries.elementAt(index);
-                            final date = entry.key;
-                            final duration = entry.value;
-                            
-                            return Card(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              child: ListTile(
-                                leading: CircleAvatar(
-                                  backgroundColor: Colors.blue.shade100,
-                                  child: Icon(
-                                    Icons.calendar_today,
-                                    color: Colors.blue.shade700,
-                                  ),
-                                ),
-                                title: Text(
-                                  _formatDate(date),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                subtitle: Text(date),
-                                trailing: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.green.shade100,
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Text(
-                                    _formatDuration(duration),
-                                    style: TextStyle(
-                                      color: Colors.green.shade700,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                                onTap: () {
-                                  // 可以添加跳转到该日期详细记录的功能
-                                },
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
     );
   }
 }

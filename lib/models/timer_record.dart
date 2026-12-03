@@ -1,9 +1,11 @@
+import '../utils/time_formatter.dart';
+
 class TimerRecord {
   final int? id;
   final DateTime startTime;
   final DateTime? endTime;
   final int duration; // 持续时间（秒）
-  final String? description;
+  final List<String>? tags;
   final String date; // YYYY-MM-DD格式
 
   TimerRecord({
@@ -11,7 +13,7 @@ class TimerRecord {
     required this.startTime,
     this.endTime,
     required this.duration,
-    this.description,
+    this.tags,
     required this.date,
   });
 
@@ -21,7 +23,7 @@ class TimerRecord {
       'startTime': startTime.millisecondsSinceEpoch,
       'endTime': endTime?.millisecondsSinceEpoch,
       'duration': duration,
-      'description': description,
+      'tags': tags != null ? tags!.join(',') : null,
       'date': date,
     };
   }
@@ -30,26 +32,20 @@ class TimerRecord {
     return TimerRecord(
       id: map['id'],
       startTime: DateTime.fromMillisecondsSinceEpoch(map['startTime']),
-      endTime: map['endTime'] != null 
+      endTime: map['endTime'] != null
           ? DateTime.fromMillisecondsSinceEpoch(map['endTime'])
           : null,
       duration: map['duration'],
-      description: map['description'],
+      tags: map['tags'] != null
+          ? (map['tags'] as String).split(',')
+          : (map['description'] != null
+              ? [map['description'] as String]
+              : null),
       date: map['date'],
     );
   }
 
   String get formattedDuration {
-    final hours = duration ~/ 3600;
-    final minutes = (duration % 3600) ~/ 60;
-    final seconds = duration % 60;
-    
-    if (hours > 0) {
-      return '${hours}h ${minutes}m ${seconds}s';
-    } else if (minutes > 0) {
-      return '${minutes}m ${seconds}s';
-    } else {
-      return '${seconds}s';
-    }
+    return TimeFormatter.formatDuration(duration);
   }
 }

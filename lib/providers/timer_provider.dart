@@ -1,109 +1,238 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import '../models/timer_record.dart';
 import '../services/database_service.dart';
+import '../constants/app_constants.dart';
+import '../utils/time_formatter.dart';
 
+/// 计时器状态管理类
+///
+/// 负责管理计时器的完整生命周期，包括：
+/// - 启动、暂停、继续、停止计时
+/// - 记录标签管理
+/// - 自动保存完成的记录到数据库
+///
+/// 使用 [ChangeNotifier] 实现状态管理，UI 层通过 [Consumer] 或 [Provider.of] 监听状态变化。
 class TimerProvider extends ChangeNotifier {
   Timer? _timer;
   DateTime? _startTime;
-  int _elapsedMilliseconds = 0;
+  DateTime? _resumeTime; // 用于记录最近一次启动的时间
+  int _accumulatedMilliseconds = 0; // 累计已走过的时间（在暂停时增加）
+  int _elapsedMilliseconds = 0; // 视图显示的时间总计 = 累计 + 当前时间差
+  int _countdownDurationMilliseconds = 25 * 60 * 1000;
   bool _isRunning = false;
-  String _description = '';
-  
+  bool _isCountdown = false;
+  List<String> _tags = [];
+  String? _errorMessage;
+
+  /// 预制标签列表
+  final List<String> _presetTags = AppConstants.presetTags;
+
   final DatabaseService _databaseService = DatabaseService.instance;
 
+  // Getters
+
+  /// 计时器是否正在运行
   bool get isRunning => _isRunning;
+
+  /// 当前是否使用倒计时模式
+  bool get isCountdown => _isCountdown;
+
+  /// 倒计时设定时长（秒）
+  int get countdownDurationSeconds => _countdownDurationMilliseconds ~/ 1000;
+
+  /// 已过去的秒数
   int get elapsedSeconds => _elapsedMilliseconds ~/ 1000;
-  String get description => _description;
+
+  /// 当前标签列表（返回不可修改的副本）
+  List<String> get tags => List.unmodifiable(_tags);
+
+  /// 预制标签列表（返回不可修改的副本）
+  List<String> get presetTags => List.unmodifiable(_presetTags);
+
+  /// 计时开始时间
   DateTime? get startTime => _startTime;
 
+  /// 格式化后的时间显示字符串
   String get formattedTime {
-    final totalSeconds = _elapsedMilliseconds ~/ 1000;
-    final milliseconds = _elapsedMilliseconds % 1000;
-    final hours = totalSeconds ~/ 3600;
-    final minutes = (totalSeconds % 3600) ~/ 60;
-    final seconds = totalSeconds % 60;
-    
-    if (hours > 0) {
-      // 当计时达到1小时时，显示完整的时:分:秒.毫秒格式
-      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}.${milliseconds.toString().padLeft(3, '0')}';
-    } else {
-      // 初始时不显示小时
-      return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}.${milliseconds.toString().padLeft(3, '0')}';
-    }
+    final milliseconds = _isCountdown
+        ? (_countdownDurationMilliseconds - _elapsedMilliseconds)
+            .clamp(0, _countdownDurationMilliseconds)
+        : _elapsedMilliseconds;
+    return TimeFormatter.formatTimerDisplay(milliseconds.toInt());
   }
 
-  void setDescription(String desc) {
-    _description = desc;
+  /// 错误信息
+  String? get errorMessage => _errorMessage;
+
+  /// 设置标签
+  ///
+  /// 更新当前标签列表并通知监听器
+  ///
+  /// 参数:
+  /// - [tags]: 新的标签列表
+  void setTags(List<String> tags) {
+    _tags = List.from(tags);
+    _errorMessage = null;
     notifyListeners();
   }
 
+  /// 切换正计时和倒计时模式。
+  void setCountdownMode(bool enabled) {
+    if (_isRunning || _startTime != null) return;
+    _isCountdown = enabled;
+    _elapsedMilliseconds = 0;
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  /// 设置倒计时目标时长。
+  void setCountdownDuration(int seconds) {
+    if (_isRunning || _startTime != null || seconds <= 0) return;
+    _countdownDurationMilliseconds = seconds * 1000;
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  /// 启动计时器
+  ///
+  /// 开始一个新的计时会话。如果计时器已经在运行，此方法不会有任何效果。
+  /// 计时开始后，会定期更新 [_elapsedMilliseconds] 并通知监听器。
   void startTimer() {
     if (_isRunning) return;
-    
+
     _startTime = DateTime.now();
-    _isRunning = true;
+    _resumeTime = _startTime;
+    _accumulatedMilliseconds = 0;
     _elapsedMilliseconds = 0;
-    
-    _timer = Timer.periodic(const Duration(milliseconds: 5), (timer) {
-      _elapsedMilliseconds += 5;
-      notifyListeners();
-    });
-    
+    _isRunning = true;
+    _errorMessage = null;
+
+    _startPeriodicTimer();
     notifyListeners();
   }
 
+  /// 暂停计时器
+  ///
+  /// 暂停当前计时。如果计时器未在运行，此方法不会有任何效果。
+  /// 暂停后计时器停止更新，但不会重置时间。
   void pauseTimer() {
     if (!_isRunning) return;
-    
+
     _timer?.cancel();
     _isRunning = false;
+
+    if (_resumeTime != null) {
+      _accumulatedMilliseconds +=
+          DateTime.now().difference(_resumeTime!).inMilliseconds;
+    }
+    _resumeTime = null;
+    _elapsedMilliseconds = _accumulatedMilliseconds; // 同步一次显示时间
+
     notifyListeners();
   }
 
+  /// 继续计时器
+  ///
+  /// 在暂停后继续计时。如果计时器已经在运行或未启动过，此方法不会有任何效果。
   void resumeTimer() {
     if (_isRunning || _startTime == null) return;
-    
+
     _isRunning = true;
-    _timer = Timer.periodic(const Duration(milliseconds: 5), (timer) {
-      _elapsedMilliseconds += 5;
-      notifyListeners();
-    });
-    
+    _resumeTime = DateTime.now();
+
+    _startPeriodicTimer();
     notifyListeners();
   }
 
+  /// 启动周期性定时器
+  ///
+  /// 内部方法，用于启动定期更新时间的定时器。
+  void _startPeriodicTimer() {
+    _timer = Timer.periodic(
+      const Duration(milliseconds: AppConstants.timerUpdateIntervalMs),
+      (timer) {
+        if (_resumeTime != null) {
+          _elapsedMilliseconds = _accumulatedMilliseconds +
+              DateTime.now().difference(_resumeTime!).inMilliseconds;
+          if (_isCountdown &&
+              _elapsedMilliseconds >= _countdownDurationMilliseconds) {
+            _elapsedMilliseconds = _countdownDurationMilliseconds;
+            unawaited(stopTimer());
+            return;
+          }
+          notifyListeners();
+        }
+      },
+    );
+  }
+
+  /// 停止计时器并保存记录
+  ///
+  /// 停止当前计时会话，并将完成的记录保存到数据库。
+  /// 保存成功后重置计时器状态。
+  ///
+  /// 如果保存过程中发生错误，会设置 [_errorMessage] 并通知监听器，
+  /// 但不会重置计时器状态，允许用户重试。
   Future<void> stopTimer() async {
     if (_startTime == null) return;
-    
+
     _timer?.cancel();
     final endTime = DateTime.now();
-    
+
     final record = TimerRecord(
       startTime: _startTime!,
       endTime: endTime,
       duration: _elapsedMilliseconds ~/ 1000,
-      description: _description.isEmpty ? null : _description,
-      date: DateFormat('yyyy-MM-dd').format(_startTime!),
+      tags: _tags.isEmpty ? null : List.from(_tags),
+      date: TimeFormatter.formatDate(_startTime!),
     );
-    
-    await _databaseService.insertRecord(record);
-    
-    _reset();
+
+    try {
+      await _databaseService.insertRecord(record);
+      _errorMessage = null;
+      _reset();
+    } catch (e, stackTrace) {
+      _errorMessage = '保存记录失败: $e';
+      if (kDebugMode) {
+        print('保存记录失败: $e');
+        print(stackTrace);
+      }
+      // 通知监听器显示错误
+      notifyListeners();
+    }
   }
 
+  /// 重置计时器状态
+  ///
+  /// 清除所有计时器状态，恢复到初始状态。
+  /// 这会取消计时器、清除时间、标签和错误信息。
   void _reset() {
     _timer?.cancel();
     _startTime = null;
+    _resumeTime = null;
+    _accumulatedMilliseconds = 0;
     _elapsedMilliseconds = 0;
     _isRunning = false;
-    _description = '';
+    _tags = [];
+    _errorMessage = null;
     notifyListeners();
   }
 
+  /// 重置计时器（公共接口）
+  ///
+  /// 与 [_reset] 功能相同，但提供给外部调用的公共接口。
   void resetTimer() {
     _reset();
+  }
+
+  /// 清除错误信息
+  ///
+  /// 清除当前的错误状态。
+  void clearError() {
+    _errorMessage = null;
+    notifyListeners();
   }
 
   @override
