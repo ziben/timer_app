@@ -42,6 +42,9 @@ class TimerProvider extends ChangeNotifier {
   /// 倒计时设定时长（秒）
   int get countdownDurationSeconds => _countdownDurationMilliseconds ~/ 1000;
 
+  Duration get countdownDuration =>
+      Duration(milliseconds: _countdownDurationMilliseconds);
+
   /// 已过去的秒数
   int get elapsedSeconds => _elapsedMilliseconds ~/ 1000;
 
@@ -93,6 +96,16 @@ class TimerProvider extends ChangeNotifier {
     _countdownDurationMilliseconds = seconds * 1000;
     _errorMessage = null;
     notifyListeners();
+  }
+
+  /// 设置倒计时的时、分、秒。
+  void setCountdownDurationParts({
+    required int hours,
+    required int minutes,
+    required int seconds,
+  }) {
+    final totalSeconds = hours * 3600 + minutes * 60 + seconds;
+    setCountdownDuration(totalSeconds);
   }
 
   /// 启动计时器

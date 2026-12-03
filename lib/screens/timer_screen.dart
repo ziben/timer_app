@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -244,7 +245,7 @@ class _TimerScreenState extends State<TimerScreen> {
 
   Widget _buildTimerModeControls(TimerProvider timerProvider) {
     final locked = timerProvider.isRunning || timerProvider.startTime != null;
-    final durations = <int>[5, 15, 25, 45, 60];
+    final durations = <int>[1, 2, 5, 15, 25, 45, 60];
 
     return Container(
       width: double.infinity,
@@ -306,12 +307,103 @@ class _TimerScreenState extends State<TimerScreen> {
                         : (_) =>
                             timerProvider.setCountdownDuration(minutes * 60),
                   ),
+                OutlinedButton.icon(
+                  onPressed:
+                      locked ? null : () => _showCountdownPicker(timerProvider),
+                  icon: const Icon(Icons.tune_rounded, size: 17),
+                  label: const Text('自定义时长'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: const StadiumBorder(),
+                  ),
+                ),
               ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '当前时长 ${_formatCountdown(timerProvider.countdownDuration)}',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
         ],
       ),
     );
+  }
+
+  Future<void> _showCountdownPicker(TimerProvider timerProvider) async {
+    var selectedDuration = timerProvider.countdownDuration;
+    final result = await showModalBottomSheet<Duration>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: LiquidGlassSurface(
+              borderRadius: BorderRadius.circular(30),
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+              semanticLabel: '自定义倒计时',
+              child: StatefulBuilder(
+                builder: (context, setModalState) {
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '自定义倒计时',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () =>
+                                Navigator.of(context).pop(selectedDuration),
+                            child: const Text('完成'),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        '上下滑动调整时、分、秒',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 190,
+                        child: CupertinoTimerPicker(
+                          mode: CupertinoTimerPickerMode.hms,
+                          initialTimerDuration: selectedDuration,
+                          onTimerDurationChanged: (duration) {
+                            setModalState(() {
+                              selectedDuration = duration;
+                            });
+                          },
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    if (!mounted || result == null) return;
+    timerProvider.setCountdownDurationParts(
+      hours: result.inHours,
+      minutes: result.inMinutes % 60,
+      seconds: result.inSeconds % 60,
+    );
+  }
+
+  String _formatCountdown(Duration duration) {
+    final hours = duration.inHours.toString().padLeft(2, '0');
+    final minutes = (duration.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
+    return '$hours:$minutes:$seconds';
   }
 
   Widget _buildControlButtons(TimerProvider timerProvider) {
