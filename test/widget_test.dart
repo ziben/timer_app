@@ -55,4 +55,28 @@ void main() {
     expect(timerProvider.elapsedSeconds, 0);
     expect(timerProvider.tags, isEmpty);
   });
+
+  testWidgets('Countdown completes and saves a record', (tester) async {
+    var alertCount = 0;
+    final timerProvider = TimerProvider(
+      playCountdownAlert: () async => alertCount++,
+    );
+
+    timerProvider.setCountdownMode(true);
+    timerProvider.setCountdownDuration(1);
+    expect(timerProvider.formattedTime, '00:00:01');
+
+    final saved = await tester.runAsync(() async {
+      final completed = timerProvider.countdownCompleted.first;
+      timerProvider.startTimer();
+      return completed.timeout(const Duration(seconds: 5));
+    });
+
+    expect(saved, true);
+    expect(alertCount, 1);
+    expect(timerProvider.isRunning, false);
+    expect(timerProvider.startTime, isNull);
+
+    timerProvider.dispose();
+  });
 }

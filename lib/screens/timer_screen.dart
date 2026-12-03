@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:intl/intl.dart';
@@ -19,6 +21,7 @@ class TimerScreen extends StatefulWidget {
 class _TimerScreenState extends State<TimerScreen> {
   final TextEditingController _tagController = TextEditingController();
   final DatabaseService _databaseService = DatabaseService.instance;
+  StreamSubscription<bool>? _countdownSubscription;
 
   List<TimerRecord> _todayRecords = [];
   bool _isLoadingRecords = false;
@@ -29,12 +32,31 @@ class _TimerScreenState extends State<TimerScreen> {
   void initState() {
     super.initState();
     _loadTodayRecords();
+    _countdownSubscription = context
+        .read<TimerProvider>()
+        .countdownCompleted
+        .listen(_handleCountdownCompleted);
   }
 
   @override
   void dispose() {
+    _countdownSubscription?.cancel();
     _tagController.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleCountdownCompleted(bool saved) async {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 104),
+          content: Text(saved ? '倒计时结束，记录已保存' : '倒计时结束，记录保存失败'),
+        ),
+      );
+    if (saved) await _loadTodayRecords();
   }
 
   Future<void> _loadTodayRecords() async {
@@ -245,7 +267,7 @@ class _TimerScreenState extends State<TimerScreen> {
 
   Widget _buildTimerModeControls(TimerProvider timerProvider) {
     final locked = timerProvider.isRunning || timerProvider.startTime != null;
-    final durations = <int>[1, 2, 5, 15, 25, 45, 60];
+    final durations = <int>[1, 2, 5, 25];
 
     return Container(
       width: double.infinity,
