@@ -4,8 +4,8 @@
 # This file should be version controlled and should not be manually edited.
 
 version:
-  revision: "bea9e8206c080ecf2af58e98c4e53ebdc996ec73"
-  channel: "main"
+  revision: "c197ca5199e9ee5661e865596c9c07294dfab51c"
+  channel: "[user-branch]"
 
 project_type: app
 
@@ -13,26 +13,26 @@ project_type: app
 migration:
   platforms:
     - platform: root
-      create_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
-      base_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
+      create_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
+      base_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
     - platform: android
-      create_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
-      base_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
+      create_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
+      base_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
     - platform: ios
-      create_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
-      base_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
+      create_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
+      base_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
     - platform: linux
-      create_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
-      base_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
+      create_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
+      base_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
     - platform: macos
-      create_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
-      base_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
+      create_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
+      base_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
     - platform: web
-      create_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
-      base_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
+      create_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
+      base_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
     - platform: windows
-      create_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
-      base_revision: bea9e8206c080ecf2af58e98c4e53ebdc996ec73
+      create_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
+      base_revision: c197ca5199e9ee5661e865596c9c07294dfab51c
 
   # User provided section
 
