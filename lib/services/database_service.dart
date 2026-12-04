@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
@@ -260,6 +262,44 @@ class DatabaseService {
     } catch (e, stackTrace) {
       if (kDebugMode) {
         print('删除记录失败: $e');
+        print(stackTrace);
+      }
+      rethrow;
+    }
+  }
+
+  /// 更新记录标签
+  Future<int> updateRecordTags(int id, List<String>? tags) async {
+    try {
+      final db = await database;
+      final encoded = (tags != null && tags.isNotEmpty) ? jsonEncode(tags) : null;
+      return await db.update(
+        'timer_records',
+        {'tags': encoded},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    } catch (e, stackTrace) {
+      if (kDebugMode) {
+        print('更新记录标签失败: $e');
+        print(stackTrace);
+      }
+      rethrow;
+    }
+  }
+
+  /// 恢复已删除的记录
+  Future<int> restoreRecord(TimerRecord record) async {
+    try {
+      final db = await database;
+      return await db.insert(
+        'timer_records',
+        record.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e, stackTrace) {
+      if (kDebugMode) {
+        print('恢复记录失败: $e');
         print(stackTrace);
       }
       rethrow;

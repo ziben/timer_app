@@ -11,36 +11,64 @@ import '../utils/time_formatter.dart';
 ///
 /// 负责管理计时器的完整生命周期，包括：
 /// - 启动、暂停、继续、停止计时
-/// - 记录标签管理
+/// - 记录与自定义标签管理
+/// - 偏好设置、常亮状态、异常中断会话恢复与后台通知预约
 /// - 自动保存完成的记录到数据库
-///
-/// 使用 [ChangeNotifier] 实现状态管理，UI 层通过 [Consumer] 或 [Provider.of] 监听状态变化。
 class TimerProvider extends ChangeNotifier {
   TimerProvider({
     Future<void> Function()? playCountdownAlert,
     VoidCallback? onRecordSaved,
+    Future<void> Function(bool enabled)? onKeepScreenOnChanged,
+    Future<void> Function(DateTime triggerAt)? onScheduleNotification,
+    Future<void> Function()? onCancelNotification,
   })  : _playCountdownAlert =
             playCountdownAlert ?? AlertService.playCountdownFinished,
-        _onRecordSaved = onRecordSaved;
+        _onRecordSaved = onRecordSaved,
+        _onKeepScreenOnChanged =
+            onKeepScreenOnChanged ?? AlertService.setKeepScreenOn,
+        _onScheduleNotification =
+            onScheduleNotification ?? AlertService.scheduleCountdownNotification,
+        _onCancelNotification =
+            onCancelNotification ?? AlertService.cancelCountdownNotification;
 
   static const _prefIsCountdown = 'timer_is_countdown';
   static const _prefCountdownSeconds = 'timer_countdown_seconds';
+  static const _prefKeepScreenOn = 'timer_keep_screen_on';
+  static const _prefCustomTags = 'timer_custom_tags';
+
+  static const _prefSessionActive = 'timer_session_active';
+  static const _prefSessionStartMs = 'timer_session_start_ms';
+  static const _prefSessionResumeMs = 'timer_session_resume_ms';
+  static const _prefSessionAccumulatedMs = 'timer_session_accumulated_ms';
+  static const _prefSessionIsRunning = 'timer_session_is_running';
+  static const _prefSessionIsCountdown = 'timer_session_is_countdown';
+  static const _prefSessionCountdownMs = 'timer_session_countdown_ms';
+  static const _prefSessionTags = 'timer_session_tags';
 
   final Future<void> Function() _playCountdownAlert;
   VoidCallback? _onRecordSaved;
+  final Future<void> Function(bool enabled) _onKeepScreenOnChanged;
+  final Future<void> Function(DateTime triggerAt) _onScheduleNotification;
+  final Future<void> Function() _onCancelNotification;
+
   bool _disposed = false;
   Timer? _timer;
   DateTime? _startTime;
-  DateTime? _resumeTime; // 用于记录最近一次启动的时间
-  int _accumulatedMilliseconds = 0; // 累计已走过的时间（在暂停时增加）
-  int _elapsedMilliseconds = 0; // 视图显示的时间总计 = 累计 + 当前时间差
+  DateTime? _resumeTime;
+  int _accumulatedMilliseconds = 0;
+  int _elapsedMilliseconds = 0;
   int _countdownDurationMilliseconds = 25 * 60 * 1000;
   bool _isRunning = false;
   bool _isCountdown = false;
   bool _isSaving = false;
   bool _isCompletingCountdown = false;
+  bool _keepScreenOn = false;
+  bool _wasRestoredFromSession = false;
   List<String> _tags = [];
+  List<String> _customTags = [];
   String? _errorMessage;
+  Future<void> _prefsQueue = Future.value();
+
   final StreamController<bool> _countdownCompleted =
       StreamController<bool>.broadcast();
 
@@ -51,34 +79,34 @@ class TimerProvider extends ChangeNotifier {
 
   // Getters
 
-  /// 计时器是否正在运行
   bool get isRunning => _isRunning;
-
-  /// 当前是否使用倒计时模式
   bool get isCountdown => _isCountdown;
-
-  /// 倒计时结束事件，值表示记录是否保存成功。
+  bool get keepScreenOn => _keepScreenOn;
   Stream<bool> get countdownCompleted => _countdownCompleted.stream;
-
-  /// 倒计时设定时长（秒）
   int get countdownDurationSeconds => _countdownDurationMilliseconds ~/ 1000;
-
   Duration get countdownDuration =>
       Duration(milliseconds: _countdownDurationMilliseconds);
-
-  /// 已过去的秒数
   int get elapsedSeconds => _elapsedMilliseconds ~/ 1000;
-
-  /// 当前标签列表（返回不可修改的副本）
   List<String> get tags => List.unmodifiable(_tags);
-
-  /// 预制标签列表（返回不可修改的副本）
   List<String> get presetTags => List.unmodifiable(_presetTags);
-
-  /// 计时开始时间
+  List<String> get customTags => List.unmodifiable(_customTags);
+  List<String> get allAvailableTags =>
+      List.unmodifiable([..._presetTags, ..._customTags]);
   DateTime? get startTime => _startTime;
+  String? get errorMessage => _errorMessage;
 
-  /// 格式化后的时间显示字符串
+  double get countdownProgress {
+    if (!_isCountdown || _countdownDurationMilliseconds <= 0) return 0.0;
+    return (_elapsedMilliseconds / _countdownDurationMilliseconds)
+        .clamp(0.0, 1.0);
+  }
+
+  bool consumeRestoredFlag() {
+    final restored = _wasRestoredFromSession;
+    _wasRestoredFromSession = false;
+    return restored;
+  }
+
   String get formattedTime {
     final milliseconds = _isCountdown
         ? (_countdownDurationMilliseconds - _elapsedMilliseconds)
@@ -87,25 +115,72 @@ class TimerProvider extends ChangeNotifier {
     return TimeFormatter.formatTimerDisplay(milliseconds.toInt());
   }
 
-  /// 错误信息
-  String? get errorMessage => _errorMessage;
-
   void _safeNotify() {
     if (!_disposed) {
       notifyListeners();
     }
   }
 
+  void _enqueuePrefWrite(Future<void> Function(SharedPreferences prefs) task) {
+    _prefsQueue = _prefsQueue.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await task(prefs);
+      } catch (e) {
+        debugPrint('写入本地偏好失败: $e');
+      }
+    });
+  }
+
   /// 设置标签
-  ///
-  /// 更新当前标签列表并通知监听器
-  ///
-  /// 参数:
-  /// - [tags]: 新的标签列表
   void setTags(List<String> tags) {
     _tags = List.from(tags);
     _errorMessage = null;
+    if (_startTime != null) {
+      _persistSession();
+    }
     _safeNotify();
+  }
+
+  /// 添加自定义标签并持久化
+  void addCustomTag(String rawTag) {
+    final tag = rawTag.trim();
+    if (tag.isEmpty) return;
+
+    if (!_presetTags.contains(tag) && !_customTags.contains(tag)) {
+      _customTags = [..._customTags, tag];
+      _enqueuePrefWrite(
+        (prefs) => prefs.setStringList(_prefCustomTags, _customTags),
+      );
+    }
+
+    if (!_tags.contains(tag)) {
+      _tags = [..._tags, tag];
+    }
+    _errorMessage = null;
+    if (_startTime != null) {
+      _persistSession();
+    }
+    _safeNotify();
+  }
+
+  /// 移除持久化的自定义标签
+  void removeCustomTag(String tag) {
+    if (!_customTags.contains(tag)) return;
+    _customTags = _customTags.where((item) => item != tag).toList();
+    _enqueuePrefWrite(
+      (prefs) => prefs.setStringList(_prefCustomTags, _customTags),
+    );
+    _safeNotify();
+  }
+
+  /// 设置屏幕常亮
+  void setKeepScreenOn(bool enabled) {
+    if (_keepScreenOn == enabled) return;
+    _keepScreenOn = enabled;
+    _safeNotify();
+    _enqueuePrefWrite((prefs) => prefs.setBool(_prefKeepScreenOn, enabled));
+    unawaited(_onKeepScreenOnChanged(enabled));
   }
 
   /// 绑定记录保存成功回调（用于跨页同步刷新）。
@@ -113,14 +188,35 @@ class TimerProvider extends ChangeNotifier {
     _onRecordSaved = callback;
   }
 
-  /// 从本地偏好设置恢复模式与倒计时时长。
+  /// 从本地偏好设置恢复模式、倒计时时长、常亮设置、自定义标签及未完成会话。
   Future<void> loadPreferences() async {
     try {
+      await _prefsQueue;
       final prefs = await SharedPreferences.getInstance();
-      if (_disposed || _isRunning || _startTime != null) return;
+      if (_disposed) return;
+
+      final savedCustomTags = prefs.getStringList(_prefCustomTags);
+      final savedKeepScreenOn = prefs.getBool(_prefKeepScreenOn);
+      var changed = false;
+
+      if (savedCustomTags != null) {
+        _customTags = List<String>.from(savedCustomTags);
+        changed = true;
+      }
+
+      if (savedKeepScreenOn != null && savedKeepScreenOn != _keepScreenOn) {
+        _keepScreenOn = savedKeepScreenOn;
+        changed = true;
+        unawaited(_onKeepScreenOnChanged(_keepScreenOn));
+      }
+
+      if (_isRunning || _startTime != null) {
+        if (changed) _safeNotify();
+        return;
+      }
+
       final savedMode = prefs.getBool(_prefIsCountdown);
       final savedSeconds = prefs.getInt(_prefCountdownSeconds);
-      var changed = false;
       if (savedMode != null && savedMode != _isCountdown) {
         _isCountdown = savedMode;
         changed = true;
@@ -131,23 +227,111 @@ class TimerProvider extends ChangeNotifier {
         _countdownDurationMilliseconds = savedSeconds * 1000;
         changed = true;
       }
+
+      if (prefs.getBool(_prefSessionActive) == true) {
+        final startMs = prefs.getInt(_prefSessionStartMs);
+        if (startMs != null) {
+          _startTime = DateTime.fromMillisecondsSinceEpoch(startMs);
+          _accumulatedMilliseconds =
+              prefs.getInt(_prefSessionAccumulatedMs) ?? 0;
+          _isCountdown = prefs.getBool(_prefSessionIsCountdown) ?? _isCountdown;
+          _countdownDurationMilliseconds =
+              prefs.getInt(_prefSessionCountdownMs) ??
+                  _countdownDurationMilliseconds;
+          _tags = List<String>.from(
+            prefs.getStringList(_prefSessionTags) ?? const <String>[],
+          );
+          _isRunning = prefs.getBool(_prefSessionIsRunning) ?? false;
+          final resumeMs = prefs.getInt(_prefSessionResumeMs);
+          _resumeTime = resumeMs != null
+              ? DateTime.fromMillisecondsSinceEpoch(resumeMs)
+              : null;
+          _wasRestoredFromSession = true;
+          changed = true;
+
+          if (_isRunning && _resumeTime != null) {
+            final diff = DateTime.now().difference(_resumeTime!).inMilliseconds;
+            _elapsedMilliseconds =
+                _accumulatedMilliseconds + (diff > 0 ? diff : 0);
+            if (_isCountdown &&
+                _elapsedMilliseconds >= _countdownDurationMilliseconds) {
+              _elapsedMilliseconds = _countdownDurationMilliseconds;
+              _safeNotify();
+              unawaited(_completeCountdown());
+              return;
+            }
+            _startPeriodicTimer();
+            _scheduleCountdownReminderIfNeeded();
+          } else {
+            _isRunning = false;
+            _resumeTime = null;
+            _elapsedMilliseconds = _accumulatedMilliseconds;
+          }
+        }
+      }
+
       if (changed) _safeNotify();
     } catch (e) {
       debugPrint('加载偏好设置失败: $e');
     }
   }
 
-  Future<void> _savePreferences() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_prefIsCountdown, _isCountdown);
-      await prefs.setInt(
-        _prefCountdownSeconds,
-        _countdownDurationMilliseconds ~/ 1000,
-      );
-    } catch (e) {
-      debugPrint('保存偏好设置失败: $e');
-    }
+  void _saveModeAndDurationPreferences() {
+    final isCountdown = _isCountdown;
+    final seconds = _countdownDurationMilliseconds ~/ 1000;
+    _enqueuePrefWrite((prefs) async {
+      await prefs.setBool(_prefIsCountdown, isCountdown);
+      await prefs.setInt(_prefCountdownSeconds, seconds);
+    });
+  }
+
+  void _persistSession() {
+    if (_startTime == null) return;
+    final startMs = _startTime!.millisecondsSinceEpoch;
+    final resumeMs = _resumeTime?.millisecondsSinceEpoch;
+    final accumulatedMs = _accumulatedMilliseconds;
+    final isRunning = _isRunning;
+    final isCountdown = _isCountdown;
+    final countdownMs = _countdownDurationMilliseconds;
+    final tagsSnapshot = List<String>.from(_tags);
+
+    _enqueuePrefWrite((prefs) async {
+      await prefs.setBool(_prefSessionActive, true);
+      await prefs.setInt(_prefSessionStartMs, startMs);
+      if (resumeMs != null) {
+        await prefs.setInt(_prefSessionResumeMs, resumeMs);
+      } else {
+        await prefs.remove(_prefSessionResumeMs);
+      }
+      await prefs.setInt(_prefSessionAccumulatedMs, accumulatedMs);
+      await prefs.setBool(_prefSessionIsRunning, isRunning);
+      await prefs.setBool(_prefSessionIsCountdown, isCountdown);
+      await prefs.setInt(_prefSessionCountdownMs, countdownMs);
+      await prefs.setStringList(_prefSessionTags, tagsSnapshot);
+    });
+  }
+
+  void _clearSession() {
+    _enqueuePrefWrite((prefs) async {
+      await prefs.remove(_prefSessionActive);
+      await prefs.remove(_prefSessionStartMs);
+      await prefs.remove(_prefSessionResumeMs);
+      await prefs.remove(_prefSessionAccumulatedMs);
+      await prefs.remove(_prefSessionIsRunning);
+      await prefs.remove(_prefSessionIsCountdown);
+      await prefs.remove(_prefSessionCountdownMs);
+      await prefs.remove(_prefSessionTags);
+    });
+  }
+
+  void _scheduleCountdownReminderIfNeeded() {
+    if (!_isCountdown) return;
+    final remainingMs =
+        (_countdownDurationMilliseconds - _elapsedMilliseconds)
+            .clamp(0, _countdownDurationMilliseconds);
+    if (remainingMs <= 0) return;
+    final triggerAt = DateTime.now().add(Duration(milliseconds: remainingMs));
+    unawaited(_onScheduleNotification(triggerAt));
   }
 
   /// 切换正计时和倒计时模式。
@@ -157,7 +341,7 @@ class TimerProvider extends ChangeNotifier {
     _elapsedMilliseconds = 0;
     _errorMessage = null;
     _safeNotify();
-    unawaited(_savePreferences());
+    _saveModeAndDurationPreferences();
   }
 
   /// 设置倒计时目标时长。
@@ -166,7 +350,7 @@ class TimerProvider extends ChangeNotifier {
     _countdownDurationMilliseconds = seconds * 1000;
     _errorMessage = null;
     _safeNotify();
-    unawaited(_savePreferences());
+    _saveModeAndDurationPreferences();
   }
 
   /// 设置倒计时的时、分、秒。
@@ -180,9 +364,6 @@ class TimerProvider extends ChangeNotifier {
   }
 
   /// 启动计时器
-  ///
-  /// 开始一个新的计时会话。如果计时器已经在运行，此方法不会有任何效果。
-  /// 计时开始后，会定期更新 [_elapsedMilliseconds] 并通知监听器。
   void startTimer() {
     if (_isRunning) return;
 
@@ -194,13 +375,12 @@ class TimerProvider extends ChangeNotifier {
     _errorMessage = null;
 
     _startPeriodicTimer();
+    _persistSession();
+    _scheduleCountdownReminderIfNeeded();
     _safeNotify();
   }
 
   /// 暂停计时器
-  ///
-  /// 暂停当前计时。如果计时器未在运行，此方法不会有任何效果。
-  /// 暂停后计时器停止更新，但不会重置时间。
   void pauseTimer() {
     if (!_isRunning) return;
 
@@ -212,14 +392,14 @@ class TimerProvider extends ChangeNotifier {
           DateTime.now().difference(_resumeTime!).inMilliseconds;
     }
     _resumeTime = null;
-    _elapsedMilliseconds = _accumulatedMilliseconds; // 同步一次显示时间
+    _elapsedMilliseconds = _accumulatedMilliseconds;
 
+    _persistSession();
+    unawaited(_onCancelNotification());
     _safeNotify();
   }
 
   /// 继续计时器
-  ///
-  /// 在暂停后继续计时。如果计时器已经在运行或未启动过，此方法不会有任何效果。
   void resumeTimer() {
     if (_isRunning || _startTime == null) return;
 
@@ -227,13 +407,13 @@ class TimerProvider extends ChangeNotifier {
     _resumeTime = DateTime.now();
 
     _startPeriodicTimer();
+    _persistSession();
+    _scheduleCountdownReminderIfNeeded();
     _safeNotify();
   }
 
-  /// 启动周期性定时器
-  ///
-  /// 内部方法，用于启动定期更新时间的定时器。
   void _startPeriodicTimer() {
+    _timer?.cancel();
     _timer = Timer.periodic(
       const Duration(milliseconds: AppConstants.timerUpdateIntervalMs),
       (timer) {
@@ -254,7 +434,10 @@ class TimerProvider extends ChangeNotifier {
   }
 
   Future<void> _completeCountdown() async {
-    if (_disposed || _isCompletingCountdown || _isSaving || _startTime == null) {
+    if (_disposed ||
+        _isCompletingCountdown ||
+        _isSaving ||
+        _startTime == null) {
       return;
     }
     _isCompletingCountdown = true;
@@ -265,6 +448,7 @@ class TimerProvider extends ChangeNotifier {
     _elapsedMilliseconds = _countdownDurationMilliseconds;
 
     try {
+      unawaited(_onCancelNotification());
       unawaited(_playCountdownAlert());
       final saved = await stopTimer();
       if (!_countdownCompleted.isClosed) {
@@ -291,13 +475,6 @@ class TimerProvider extends ChangeNotifier {
   }
 
   /// 停止计时器并保存记录
-  ///
-  /// 停止当前计时会话，并将完成的记录保存到数据库。
-  /// 若不足 1 秒则视为误触，直接重置且不写入数据库。
-  /// 保存成功后重置计时器状态并触发跨页同步。
-  ///
-  /// 如果保存过程中发生错误，会设置 [_errorMessage] 并通知监听器，
-  /// 但不会重置计时器状态，允许用户重试。
   Future<bool> stopTimer() async {
     if (_startTime == null || _isSaving) return false;
 
@@ -344,7 +521,6 @@ class TimerProvider extends ChangeNotifier {
         print('保存记录失败: $e');
         print(stackTrace);
       }
-      // 通知监听器显示错误
       _safeNotify();
       return false;
     } finally {
@@ -352,10 +528,6 @@ class TimerProvider extends ChangeNotifier {
     }
   }
 
-  /// 重置计时器状态
-  ///
-  /// 清除所有计时器状态，恢复到初始状态。
-  /// 这会取消计时器、清除时间、标签和错误信息。
   void _reset() {
     _timer?.cancel();
     _startTime = null;
@@ -365,19 +537,17 @@ class TimerProvider extends ChangeNotifier {
     _isRunning = false;
     _tags = [];
     _errorMessage = null;
+    _clearSession();
+    unawaited(_onCancelNotification());
     _safeNotify();
   }
 
   /// 重置计时器（公共接口）
-  ///
-  /// 与 [_reset] 功能相同，但提供给外部调用的公共接口。
   void resetTimer() {
     _reset();
   }
 
   /// 清除错误信息
-  ///
-  /// 清除当前的错误状态。
   void clearError() {
     _errorMessage = null;
     _safeNotify();

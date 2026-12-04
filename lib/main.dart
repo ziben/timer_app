@@ -1,10 +1,13 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'dart:io';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:intl/date_symbol_data_local.dart';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:provider/provider.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
 import 'providers/records_provider.dart';
+import 'providers/theme_provider.dart';
 import 'providers/timer_provider.dart';
 import 'screens/home_screen.dart';
 import 'services/database_service.dart';
@@ -34,12 +37,16 @@ class MyApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(
+          create: (_) => ThemeProvider()..loadPreferences(),
+        ),
+        ChangeNotifierProvider(
           create: (_) => RecordsProvider()..loadAll(),
         ),
         ChangeNotifierProxyProvider<RecordsProvider, TimerProvider>(
           create: (_) => TimerProvider()..loadPreferences(),
           update: (_, recordsProvider, timerProvider) {
-            final provider = timerProvider ?? (TimerProvider()..loadPreferences());
+            final provider =
+                timerProvider ?? (TimerProvider()..loadPreferences());
             provider.setOnRecordSaved(
               () => recordsProvider.loadAll(silent: true),
             );
@@ -47,20 +54,26 @@ class MyApp extends StatelessWidget {
           },
         ),
       ],
-      child: MaterialApp(
-        title: '计时器应用',
-        theme: buildAppTheme(),
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        supportedLocales: const [
-          Locale('zh', 'CN'), // Chinese
-          Locale('en', 'US'), // English
-        ],
-        locale: const Locale('zh', 'CN'),
-        home: const HomeScreen(),
+      child: Consumer<ThemeProvider>(
+        builder: (context, themeProvider, _) {
+          return MaterialApp(
+            title: '计时器应用',
+            theme: buildAppTheme(),
+            darkTheme: buildDarkAppTheme(),
+            themeMode: themeProvider.themeMode,
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            supportedLocales: const [
+              Locale('zh', 'CN'), // Chinese
+              Locale('en', 'US'), // English
+            ],
+            locale: const Locale('zh', 'CN'),
+            home: const HomeScreen(),
+          );
+        },
       ),
     );
   }

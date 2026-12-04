@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -9,10 +11,12 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:timer_app/main.dart';
 import 'package:timer_app/models/timer_record.dart';
 import 'package:timer_app/providers/records_provider.dart';
+import 'package:timer_app/providers/theme_provider.dart';
 import 'package:timer_app/providers/timer_provider.dart';
 import 'package:timer_app/screens/records_screen.dart';
 import 'package:timer_app/screens/statistics_screen.dart';
 import 'package:timer_app/services/database_service.dart';
+import 'package:timer_app/theme/app_theme.dart';
 import 'package:timer_app/utils/time_formatter.dart';
 
 void main() {
@@ -213,7 +217,7 @@ void main() {
   testWidgets(
     'RecordsScreen and StatisticsScreen reflect records and sync after delete',
     (tester) async {
-      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.physicalSize = const Size(800, 1600);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
@@ -239,8 +243,9 @@ void main() {
       await tester.pumpWidget(
         ChangeNotifierProvider<RecordsProvider>.value(
           value: recordsProvider,
-          child: const MaterialApp(
-            home: Scaffold(
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const Scaffold(
               body: Column(
                 children: [
                   Expanded(child: RecordsScreen()),
@@ -253,9 +258,12 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('深度工作'), findsOneWidget);
-      expect(find.text('2分0秒'), findsNWidgets(2));
+      expect(find.text('深度工作'), findsAtLeastNWidgets(2));
+      expect(find.text('2分0秒'), findsAtLeastNWidgets(2));
       expect(find.text('覆盖 1 天'), findsOneWidget);
+      expect(find.text('连续 1 天'), findsOneWidget);
+      expect(find.text('近 7 天趋势'), findsOneWidget);
+      expect(find.text('标签分布'), findsOneWidget);
 
       final deleted = await tester.runAsync(
         () => recordsProvider.deleteRecord(insertedId),
@@ -264,7 +272,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('暂无计时记录'), findsOneWidget);
-      expect(find.text('完成第一次计时后，这里会显示你的专注趋势。'), findsOneWidget);
+      expect(find.text('完成第一次计时后，记录会显示在这里。'), findsOneWidget);
 
       recordsProvider.dispose();
     },
@@ -274,5 +282,208 @@ void main() {
     expect(TimeFormatter.formatDurationCompactChinese(45), '45秒');
     expect(TimeFormatter.formatDurationCompactChinese(125), '2分5秒');
     expect(TimeFormatter.formatDurationCompactChinese(3665), '1小时1分');
+  });
+
+  test('ThemeProvider cycles modes and persists preference', () async {
+    final theme1 = ThemeProvider();
+    expect(theme1.themeMode, ThemeMode.system);
+
+    theme1.cycleThemeMode();
+    expect(theme1.themeMode, ThemeMode.light);
+
+    theme1.cycleThemeMode();
+    expect(theme1.themeMode, ThemeMode.dark);
+
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    theme1.dispose();
+
+    final theme2 = ThemeProvider();
+    await theme2.loadPreferences();
+    expect(theme2.themeMode, ThemeMode.dark);
+
+    theme2.cycleThemeMode();
+    expect(theme2.themeMode, ThemeMode.system);
+    theme2.dispose();
+  });
+
+  test(
+    'TimerProvider recovers session, persists custom tags, and fires keep-screen-on & notification hooks',
+    () async {
+      final keepScreenHistory = <bool>[];
+      var scheduleCount = 0;
+      var cancelCount = 0;
+
+      final provider1 = TimerProvider(
+        onKeepScreenOnChanged: (enabled) async =>
+            keepScreenHistory.add(enabled),
+        onScheduleNotification: (_) async => scheduleCount++,
+        onCancelNotification: () async => cancelCount++,
+      );
+
+      provider1.setKeepScreenOn(true);
+      provider1.addCustomTag('冥想');
+      expect(provider1.customTags, ['冥想']);
+      expect(provider1.tags, ['冥想']);
+
+      provider1.setCountdownMode(true);
+      provider1.setCountdownDuration(300);
+      provider1.startTimer();
+
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(keepScreenHistory, [true]);
+      expect(scheduleCount, 1);
+      provider1.dispose();
+
+      // 模拟冷启动后重新构造 TimerProvider 恢复未完成会话
+      final keepScreenRestored = <bool>[];
+      var scheduleRestored = 0;
+      final provider2 = TimerProvider(
+        onKeepScreenOnChanged: (enabled) async =>
+            keepScreenRestored.add(enabled),
+        onScheduleNotification: (_) async => scheduleRestored++,
+        onCancelNotification: () async => cancelCount++,
+      );
+
+      await provider2.loadPreferences();
+      expect(provider2.consumeRestoredFlag(), true);
+      expect(provider2.consumeRestoredFlag(), false);
+      expect(provider2.keepScreenOn, true);
+      expect(keepScreenRestored, [true]);
+      expect(provider2.customTags, ['冥想']);
+      expect(provider2.tags, ['冥想']);
+      expect(provider2.isCountdown, true);
+      expect(provider2.countdownDurationSeconds, 300);
+      expect(provider2.isRunning, true);
+      expect(scheduleRestored, 1);
+
+      provider2.pauseTimer();
+      expect(cancelCount, greaterThanOrEqualTo(1));
+
+      provider2.removeCustomTag('冥想');
+      expect(provider2.customTags, isEmpty);
+
+      provider2.resetTimer();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider2.dispose();
+    },
+  );
+
+  test(
+    'RecordsProvider supports tag filtering, tag updates, restoreRecord undo, insights, and JSON export',
+    () async {
+      final now = DateTime.now();
+      final today = DateFormat('yyyy-MM-dd').format(now);
+      final yesterday = DateFormat('yyyy-MM-dd')
+          .format(now.subtract(const Duration(days: 1)));
+
+      final id1 = await DatabaseService.instance.insertRecord(
+        TimerRecord(
+          startTime: now.subtract(const Duration(minutes: 5)),
+          endTime: now,
+          duration: 300,
+          tags: ['学习'],
+          date: today,
+        ),
+      );
+      await DatabaseService.instance.insertRecord(
+        TimerRecord(
+          startTime: now.subtract(const Duration(days: 1, minutes: 3)),
+          endTime: now.subtract(const Duration(days: 1)),
+          duration: 180,
+          tags: null,
+          date: yesterday,
+        ),
+      );
+
+      final provider = RecordsProvider();
+      await provider.loadAll();
+
+      expect(provider.todayTotalDuration, 300);
+      expect(provider.currentStreakDays, 2);
+      expect(provider.last7DaysStats.length, 7);
+      expect(provider.last7DaysStats.last.durationSeconds, 300);
+      expect(provider.tagStats.first.tag, '学习');
+      expect(provider.tagStats.last.tag, '未分类');
+
+      // 按标签筛选
+      await provider.setSelectedTag('学习');
+      expect(provider.records.length, 1);
+      expect(provider.records.first.id, id1);
+
+      // 事后更新标签
+      final updated = await provider.updateRecordTags(id1, ['学习', '复盘']);
+      expect(updated, true);
+      expect(provider.availableFilterTags, containsAll(['学习', '复盘']));
+
+      await provider.setSelectedTag(null);
+      expect(provider.records.length, 2);
+
+      // 删除后撤销恢复
+      final target = provider.records.firstWhere((r) => r.id == id1);
+      await provider.deleteRecord(id1);
+      expect(provider.records.length, 1);
+
+      final restored = await provider.restoreRecord(target);
+      expect(restored, true);
+      expect(provider.records.length, 2);
+
+      // JSON 备份导出
+      final decoded = jsonDecode(provider.exportRecordsAsJson()) as Map;
+      expect(decoded['totalCount'], 2);
+      expect((decoded['records'] as List).length, 2);
+
+      provider.dispose();
+    },
+  );
+
+  testWidgets('Dark theme renders MyApp and StatisticsScreen insights cleanly', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final now = DateTime.now();
+    final today = DateFormat('yyyy-MM-dd').format(now);
+    await tester.runAsync(() async {
+      await DatabaseService.instance.insertRecord(
+        TimerRecord(
+          startTime: now.subtract(const Duration(minutes: 4)),
+          endTime: now,
+          duration: 240,
+          tags: ['夜间阅读'],
+          date: today,
+        ),
+      );
+    });
+
+    final recordsProvider = RecordsProvider();
+    await tester.runAsync(() => recordsProvider.loadAll());
+
+    final themeProvider = ThemeProvider()..setThemeMode(ThemeMode.dark);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+          ChangeNotifierProvider<RecordsProvider>.value(value: recordsProvider),
+        ],
+        child: MaterialApp(
+          theme: buildAppTheme(),
+          darkTheme: buildDarkAppTheme(),
+          themeMode: themeProvider.themeMode,
+          home: const StatisticsScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('近 7 天趋势'), findsOneWidget);
+    expect(find.text('标签分布'), findsOneWidget);
+    expect(find.text('夜间阅读'), findsOneWidget);
+    expect(find.text('连续 1 天'), findsOneWidget);
+
+    recordsProvider.dispose();
+    themeProvider.dispose();
   });
 }
