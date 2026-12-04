@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../utils/time_formatter.dart';
 
 class TimerRecord {
@@ -23,7 +25,7 @@ class TimerRecord {
       'startTime': startTime.millisecondsSinceEpoch,
       'endTime': endTime?.millisecondsSinceEpoch,
       'duration': duration,
-      'tags': tags != null ? tags!.join(',') : null,
+      'tags': tags != null ? jsonEncode(tags) : null,
       'date': date,
     };
   }
@@ -36,13 +38,33 @@ class TimerRecord {
           ? DateTime.fromMillisecondsSinceEpoch(map['endTime'])
           : null,
       duration: map['duration'],
-      tags: map['tags'] != null
-          ? (map['tags'] as String).split(',')
-          : (map['description'] != null
-              ? [map['description'] as String]
-              : null),
+      tags: _decodeTags(map['tags'], map['description']),
       date: map['date'],
     );
+  }
+
+  static List<String>? _decodeTags(dynamic rawTags, dynamic rawDescription) {
+    if (rawTags is String && rawTags.isNotEmpty) {
+      if (rawTags.startsWith('[')) {
+        try {
+          final decoded = jsonDecode(rawTags);
+          if (decoded is List) {
+            return decoded.map((e) => e.toString()).toList();
+          }
+        } catch (_) {
+          // 回退到旧版逗号分隔格式
+        }
+      }
+      return rawTags
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    if (rawDescription is String && rawDescription.isNotEmpty) {
+      return [rawDescription];
+    }
+    return null;
   }
 
   String get formattedDuration {

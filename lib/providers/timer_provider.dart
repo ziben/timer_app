@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/timer_record.dart';
 import '../services/database_service.dart';
 import '../services/alert_service.dart';
@@ -16,11 +16,19 @@ import '../utils/time_formatter.dart';
 ///
 /// 使用 [ChangeNotifier] 实现状态管理，UI 层通过 [Consumer] 或 [Provider.of] 监听状态变化。
 class TimerProvider extends ChangeNotifier {
-  TimerProvider({Future<void> Function()? playCountdownAlert})
-      : _playCountdownAlert =
-            playCountdownAlert ?? AlertService.playCountdownFinished;
+  TimerProvider({
+    Future<void> Function()? playCountdownAlert,
+    VoidCallback? onRecordSaved,
+  })  : _playCountdownAlert =
+            playCountdownAlert ?? AlertService.playCountdownFinished,
+        _onRecordSaved = onRecordSaved;
+
+  static const _prefIsCountdown = 'timer_is_countdown';
+  static const _prefCountdownSeconds = 'timer_countdown_seconds';
 
   final Future<void> Function() _playCountdownAlert;
+  VoidCallback? _onRecordSaved;
+  bool _disposed = false;
   Timer? _timer;
   DateTime? _startTime;
   DateTime? _resumeTime; // 用于记录最近一次启动的时间
@@ -93,6 +101,48 @@ class TimerProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 绑定记录保存成功回调（用于跨页同步刷新）。
+  void setOnRecordSaved(VoidCallback? callback) {
+    _onRecordSaved = callback;
+  }
+
+  /// 从本地偏好设置恢复模式与倒计时时长。
+  Future<void> loadPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_disposed || _isRunning || _startTime != null) return;
+      final savedMode = prefs.getBool(_prefIsCountdown);
+      final savedSeconds = prefs.getInt(_prefCountdownSeconds);
+      var changed = false;
+      if (savedMode != null && savedMode != _isCountdown) {
+        _isCountdown = savedMode;
+        changed = true;
+      }
+      if (savedSeconds != null &&
+          savedSeconds > 0 &&
+          savedSeconds * 1000 != _countdownDurationMilliseconds) {
+        _countdownDurationMilliseconds = savedSeconds * 1000;
+        changed = true;
+      }
+      if (changed) notifyListeners();
+    } catch (e) {
+      debugPrint('加载偏好设置失败: $e');
+    }
+  }
+
+  Future<void> _savePreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefIsCountdown, _isCountdown);
+      await prefs.setInt(
+        _prefCountdownSeconds,
+        _countdownDurationMilliseconds ~/ 1000,
+      );
+    } catch (e) {
+      debugPrint('保存偏好设置失败: $e');
+    }
+  }
+
   /// 切换正计时和倒计时模式。
   void setCountdownMode(bool enabled) {
     if (_isRunning || _startTime != null) return;
@@ -100,6 +150,7 @@ class TimerProvider extends ChangeNotifier {
     _elapsedMilliseconds = 0;
     _errorMessage = null;
     notifyListeners();
+    unawaited(_savePreferences());
   }
 
   /// 设置倒计时目标时长。
@@ -108,6 +159,7 @@ class TimerProvider extends ChangeNotifier {
     _countdownDurationMilliseconds = seconds * 1000;
     _errorMessage = null;
     notifyListeners();
+    unawaited(_savePreferences());
   }
 
   /// 设置倒计时的时、分、秒。
@@ -202,10 +254,25 @@ class TimerProvider extends ChangeNotifier {
     }
   }
 
+  /// 从后台切回前台时立即同步时钟并检查倒计时是否结束。
+  void syncWithClock() {
+    if (!_isRunning || _resumeTime == null) return;
+    _elapsedMilliseconds = _accumulatedMilliseconds +
+        DateTime.now().difference(_resumeTime!).inMilliseconds;
+    if (_isCountdown &&
+        _elapsedMilliseconds >= _countdownDurationMilliseconds) {
+      _elapsedMilliseconds = _countdownDurationMilliseconds;
+      unawaited(_completeCountdown());
+      return;
+    }
+    notifyListeners();
+  }
+
   /// 停止计时器并保存记录
   ///
   /// 停止当前计时会话，并将完成的记录保存到数据库。
-  /// 保存成功后重置计时器状态。
+  /// 若不足 1 秒则视为误触，直接重置且不写入数据库。
+  /// 保存成功后重置计时器状态并触发跨页同步。
   ///
   /// 如果保存过程中发生错误，会设置 [_errorMessage] 并通知监听器，
   /// 但不会重置计时器状态，允许用户重试。
@@ -226,6 +293,13 @@ class TimerProvider extends ChangeNotifier {
     _accumulatedMilliseconds = _elapsedMilliseconds;
     _resumeTime = null;
     _isRunning = false;
+
+    if (_elapsedMilliseconds < 1000) {
+      _reset();
+      _isSaving = false;
+      return false;
+    }
+
     final endTime = DateTime.now();
 
     final record = TimerRecord(
@@ -240,6 +314,7 @@ class TimerProvider extends ChangeNotifier {
       await _databaseService.insertRecord(record);
       _errorMessage = null;
       _reset();
+      _onRecordSaved?.call();
       return true;
     } catch (e, stackTrace) {
       _errorMessage = '保存记录失败: $e';
@@ -288,6 +363,7 @@ class TimerProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _timer?.cancel();
     _countdownCompleted.close();
     super.dispose();

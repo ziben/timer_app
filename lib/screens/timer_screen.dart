@@ -6,9 +6,10 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../models/timer_record.dart';
+import '../providers/records_provider.dart';
 import '../providers/timer_provider.dart';
-import '../services/database_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/time_formatter.dart';
 import '../widgets/liquid_glass.dart';
 
 class TimerScreen extends StatefulWidget {
@@ -18,20 +19,16 @@ class TimerScreen extends StatefulWidget {
   State<TimerScreen> createState() => _TimerScreenState();
 }
 
-class _TimerScreenState extends State<TimerScreen> {
+class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   final TextEditingController _tagController = TextEditingController();
-  final DatabaseService _databaseService = DatabaseService.instance;
   StreamSubscription<bool>? _countdownSubscription;
 
-  List<TimerRecord> _todayRecords = [];
-  bool _isLoadingRecords = false;
   bool _isAddingTag = false;
-  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _loadTodayRecords();
+    WidgetsBinding.instance.addObserver(this);
     _countdownSubscription = context
         .read<TimerProvider>()
         .countdownCompleted
@@ -40,9 +37,17 @@ class _TimerScreenState extends State<TimerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _countdownSubscription?.cancel();
     _tagController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      context.read<TimerProvider>().syncWithClock();
+    }
   }
 
   Future<void> _handleCountdownCompleted(bool saved) async {
@@ -56,35 +61,10 @@ class _TimerScreenState extends State<TimerScreen> {
           content: Text(saved ? '倒计时结束，记录已保存' : '倒计时结束，记录保存失败'),
         ),
       );
-    if (saved) await _loadTodayRecords();
   }
 
   Future<void> _loadTodayRecords() async {
-    if (mounted) {
-      setState(() {
-        _isLoadingRecords = true;
-        _errorMessage = null;
-      });
-    }
-
-    try {
-      final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      final records = await _databaseService.getRecordsByDate(today);
-      if (!mounted) return;
-
-      setState(() {
-        _todayRecords = records;
-        _isLoadingRecords = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-
-      setState(() {
-        _errorMessage = '今天的记录加载失败，请稍后重试。';
-        _isLoadingRecords = false;
-      });
-      debugPrint('加载今日记录失败: $error');
-    }
+    await context.read<RecordsProvider>().loadTodayRecords();
   }
 
   void _addCustomTag(TimerProvider timerProvider) {
@@ -97,8 +77,19 @@ class _TimerScreenState extends State<TimerScreen> {
   }
 
   Future<void> _stopTimer(TimerProvider timerProvider) async {
-    await timerProvider.stopTimer();
-    await _loadTodayRecords();
+    final saved = await timerProvider.stopTimer();
+    if (!mounted) return;
+    if (!saved && timerProvider.errorMessage == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            margin: EdgeInsets.fromLTRB(16, 0, 16, 104),
+            content: Text('计时不足 1 秒，未保存记录'),
+          ),
+        );
+    }
   }
 
   @override
@@ -109,15 +100,19 @@ class _TimerScreenState extends State<TimerScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverToBoxAdapter(child: _buildTopBar()),
+          SliverToBoxAdapter(child: _buildTimerContent()),
           SliverToBoxAdapter(
-            child: Consumer<TimerProvider>(
-              builder: (context, timerProvider, child) {
-                return _buildTimerContent(timerProvider);
+            child: Consumer<RecordsProvider>(
+              builder: (context, recordsProvider, _) {
+                final error = recordsProvider.todayError;
+                if (error == null) return const SizedBox.shrink();
+                return _buildErrorMessage(
+                  error,
+                  recordsProvider.clearTodayError,
+                );
               },
             ),
           ),
-          if (_errorMessage != null)
-            SliverToBoxAdapter(child: _buildErrorMessage()),
           SliverToBoxAdapter(child: _buildRecordsHeader()),
           _buildRecordsList(),
           const SliverPadding(
@@ -172,23 +167,20 @@ class _TimerScreenState extends State<TimerScreen> {
     );
   }
 
-  Widget _buildTimerContent(TimerProvider timerProvider) {
-    final status = timerProvider.isRunning
-        ? '正在专注'
-        : timerProvider.startTime != null
-            ? '已暂停'
-            : '准备开始';
-    final statusColor = timerProvider.isRunning
-        ? AppColors.success
-        : timerProvider.startTime != null
-            ? AppColors.warm
-            : AppColors.muted;
-
+  Widget _buildTimerContent() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
       child: Column(
         children: [
-          _buildTimerModeControls(timerProvider),
+          Selector<TimerProvider, ({bool locked, bool isCountdown, int durationSeconds})>(
+            selector: (_, p) => (
+              locked: p.isRunning || p.startTime != null,
+              isCountdown: p.isCountdown,
+              durationSeconds: p.countdownDurationSeconds,
+            ),
+            builder: (context, _, __) =>
+                _buildTimerModeControls(context.read<TimerProvider>()),
+          ),
           const SizedBox(height: 12),
           Container(
             width: double.infinity,
@@ -207,59 +199,96 @@ class _TimerScreenState extends State<TimerScreen> {
             ),
             child: Column(
               children: [
-                Text(
-                  timerProvider.formattedTime,
-                  semanticsLabel: timerProvider.isCountdown
-                      ? '剩余 ${timerProvider.formattedTime}'
-                      : '已计时 ${timerProvider.formattedTime}',
-                  style: const TextStyle(
-                    color: AppColors.ink,
-                    fontSize: 64,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -2,
-                    height: 1,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                Selector<TimerProvider, ({String formattedTime, bool isCountdown})>(
+                  selector: (_, p) => (
+                    formattedTime: p.formattedTime,
+                    isCountdown: p.isCountdown,
+                  ),
+                  builder: (_, data, __) => Text(
+                    data.formattedTime,
+                    semanticsLabel: data.isCountdown
+                        ? '剩余 ${data.formattedTime}'
+                        : '已计时 ${data.formattedTime}',
+                    style: const TextStyle(
+                      color: AppColors.ink,
+                      fontSize: 64,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -2,
+                      height: 1,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
+                Selector<TimerProvider, ({bool isRunning, bool hasStarted})>(
+                  selector: (_, p) => (
+                    isRunning: p.isRunning,
+                    hasStarted: p.startTime != null,
                   ),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: statusColor,
-                          shape: BoxShape.circle,
-                        ),
+                  builder: (_, state, __) {
+                    final status = state.isRunning
+                        ? '正在专注'
+                        : state.hasStarted
+                            ? '已暂停'
+                            : '准备开始';
+                    final statusColor = state.isRunning
+                        ? AppColors.success
+                        : state.hasStarted
+                            ? AppColors.warm
+                            : AppColors.muted;
+
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
                       ),
-                      const SizedBox(width: 7),
-                      Text(
-                        status,
-                        style: TextStyle(
-                          color: statusColor,
-                          fontWeight: FontWeight.w800,
-                        ),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(99),
                       ),
-                    ],
-                  ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: statusColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            status,
+                            style: TextStyle(
+                              color: statusColor,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 24),
-                _buildControlButtons(timerProvider),
+                Selector<TimerProvider, ({bool isRunning, bool hasStarted, bool hasElapsed})>(
+                  selector: (_, p) => (
+                    isRunning: p.isRunning,
+                    hasStarted: p.startTime != null,
+                    hasElapsed: p.elapsedSeconds > 0,
+                  ),
+                  builder: (context, _, __) =>
+                      _buildControlButtons(context.read<TimerProvider>()),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 18),
-          _buildTagSection(timerProvider),
+          Selector<TimerProvider, List<String>>(
+            selector: (_, p) => p.tags,
+            builder: (context, _, __) =>
+                _buildTagSection(context.read<TimerProvider>()),
+          ),
         ],
       ),
     );
@@ -596,7 +625,7 @@ class _TimerScreenState extends State<TimerScreen> {
     );
   }
 
-  Widget _buildErrorMessage() {
+  Widget _buildErrorMessage(String message, VoidCallback onDismiss) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: Container(
@@ -612,7 +641,7 @@ class _TimerScreenState extends State<TimerScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                _errorMessage!,
+                message,
                 style: const TextStyle(
                   color: AppColors.danger,
                   fontWeight: FontWeight.w700,
@@ -621,7 +650,7 @@ class _TimerScreenState extends State<TimerScreen> {
             ),
             IconButton(
               tooltip: '关闭提示',
-              onPressed: () => setState(() => _errorMessage = null),
+              onPressed: onDismiss,
               icon: const Icon(Icons.close_rounded, color: AppColors.danger),
             ),
           ],
@@ -631,64 +660,73 @@ class _TimerScreenState extends State<TimerScreen> {
   }
 
   Widget _buildRecordsHeader() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-      child: Row(
-        children: [
-          const Expanded(
-            child: Text(
-              '今天的记录',
-              style: TextStyle(
-                color: AppColors.ink,
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
+    return Consumer<RecordsProvider>(
+      builder: (context, recordsProvider, _) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '今天的记录',
+                  style: TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
               ),
-            ),
+              if (!recordsProvider.isLoadingToday)
+                Text(
+                  '${recordsProvider.todayRecords.length} 次',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+            ],
           ),
-          if (!_isLoadingRecords)
-            Text(
-              '${_todayRecords.length} 次',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-        ],
-      ),
+        );
+      },
     );
   }
 
   Widget _buildRecordsList() {
-    if (_isLoadingRecords) {
-      return const SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.all(28),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      );
-    }
-
-    if (_todayRecords.isEmpty) {
-      return const SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
-          child: Text(
-            '完成第一次计时后，记录会显示在这里。',
-            style: TextStyle(
-              color: AppColors.muted,
-              fontSize: 15,
+    return Consumer<RecordsProvider>(
+      builder: (context, recordsProvider, _) {
+        if (recordsProvider.isLoadingToday) {
+          return const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.all(28),
+              child: Center(child: CircularProgressIndicator()),
             ),
-          ),
-        ),
-      );
-    }
+          );
+        }
 
-    return SliverPadding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      sliver: SliverList.builder(
-        itemCount: _todayRecords.length,
-        itemBuilder: (context, index) {
-          return _buildRecordCard(_todayRecords[index]);
-        },
-      ),
+        final todayRecords = recordsProvider.todayRecords;
+        if (todayRecords.isEmpty) {
+          return const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
+              child: Text(
+                '完成第一次计时后，记录会显示在这里。',
+                style: TextStyle(
+                  color: AppColors.muted,
+                  fontSize: 15,
+                ),
+              ),
+            ),
+          );
+        }
+
+        return SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverList.builder(
+            itemCount: todayRecords.length,
+            itemBuilder: (context, index) {
+              return _buildRecordCard(todayRecords[index]);
+            },
+          ),
+        );
+      },
     );
   }
 
@@ -697,8 +735,9 @@ class _TimerScreenState extends State<TimerScreen> {
         record.duration >= 15 ? AppColors.success : AppColors.warm;
     final durationBackground =
         record.duration >= 15 ? AppColors.successSoft : AppColors.warmSoft;
-    final endTime =
-        record.endTime == null ? '进行中' : _formatTime(record.endTime!);
+    final endTime = record.endTime == null
+        ? '进行中'
+        : TimeFormatter.formatTime(record.endTime!);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -728,7 +767,7 @@ class _TimerScreenState extends State<TimerScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${_formatTime(record.startTime)} — $endTime',
+                  '${TimeFormatter.formatTime(record.startTime)} — $endTime',
                   style: const TextStyle(
                     color: AppColors.ink,
                     fontWeight: FontWeight.w800,
@@ -765,9 +804,5 @@ class _TimerScreenState extends State<TimerScreen> {
         ],
       ),
     );
-  }
-
-  String _formatTime(DateTime dateTime) {
-    return DateFormat('HH:mm').format(dateTime);
   }
 }

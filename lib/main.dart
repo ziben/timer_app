@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'providers/records_provider.dart';
 import 'providers/timer_provider.dart';
 import 'screens/home_screen.dart';
 import 'services/database_service.dart';
@@ -32,7 +33,17 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => TimerProvider()),
+        ChangeNotifierProvider(
+          create: (_) => RecordsProvider()..loadAll(),
+        ),
+        ChangeNotifierProxyProvider<RecordsProvider, TimerProvider>(
+          create: (_) => TimerProvider()..loadPreferences(),
+          update: (_, recordsProvider, timerProvider) {
+            final provider = timerProvider ?? (TimerProvider()..loadPreferences());
+            provider.setOnRecordSaved(recordsProvider.loadAll);
+            return provider;
+          },
+        ),
       ],
       child: MaterialApp(
         title: '计时器应用',

@@ -22,11 +22,11 @@ class TimeFormatter {
     final secs = seconds % 60;
 
     if (hours > 0) {
-      return '${hours}小时${minutes}分钟${secs}秒';
+      return '$hours小时$minutes分钟$secs秒';
     } else if (minutes > 0) {
-      return '${minutes}分钟${secs}秒';
+      return '$minutes分钟$secs秒';
     } else {
-      return '${secs}秒';
+      return '$secs秒';
     }
   }
 

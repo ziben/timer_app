@@ -1,99 +1,71 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 
-import '../services/database_service.dart';
+import '../providers/records_provider.dart';
 import '../theme/app_theme.dart';
+import '../utils/time_formatter.dart';
 import '../widgets/liquid_glass.dart';
 
-class StatisticsScreen extends StatefulWidget {
+class StatisticsScreen extends StatelessWidget {
   const StatisticsScreen({super.key});
 
   @override
-  State<StatisticsScreen> createState() => _StatisticsScreenState();
-}
-
-class _StatisticsScreenState extends State<StatisticsScreen> {
-  final DatabaseService _databaseService = DatabaseService.instance;
-  Map<String, int> _dailyStats = {};
-  bool _isLoading = true;
-  String? _errorMessage;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadStats();
-  }
-
-  Future<void> _loadStats() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final stats = await _databaseService.getDailyStats();
-      if (!mounted) return;
-      setState(() {
-        _dailyStats = stats;
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = '统计数据加载失败，请稍后重试。';
-        _isLoading = false;
-      });
-      debugPrint('加载统计失败: $error');
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final totalDuration = _dailyStats.values.fold<int>(
-      0,
-      (sum, duration) => sum + duration,
-    );
+    return Consumer<RecordsProvider>(
+      builder: (context, recordsProvider, _) {
+        final dailyStats = recordsProvider.dailyStats;
+        final totalDuration = dailyStats.values.fold<int>(
+          0,
+          (sum, duration) => sum + duration,
+        );
 
-    return Scaffold(
-      backgroundColor: AppColors.canvas,
-      body: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverToBoxAdapter(child: _buildTopBar()),
-          if (_isLoading)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_errorMessage != null)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: _buildStateMessage(_errorMessage!),
-            )
-          else if (_dailyStats.isEmpty)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: _EmptyStats(),
-            )
-          else ...[
-            SliverToBoxAdapter(child: _buildOverview(totalDuration)),
-            SliverToBoxAdapter(child: _buildSectionTitle()),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
-              sliver: SliverList.builder(
-                itemCount: _dailyStats.length,
-                itemBuilder: (context, index) {
-                  final entry = _dailyStats.entries.elementAt(index);
-                  return _buildDailyRow(entry.key, entry.value);
-                },
+        return Scaffold(
+          backgroundColor: AppColors.canvas,
+          body: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(
+                child: _buildTopBar(() => recordsProvider.loadStats()),
               ),
-            ),
-          ],
-        ],
-      ),
+              if (recordsProvider.isLoadingStats)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (recordsProvider.statsError != null)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _buildStateMessage(recordsProvider.statsError!),
+                )
+              else if (dailyStats.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _EmptyStats(),
+                )
+              else ...[
+                SliverToBoxAdapter(
+                  child: _buildOverview(totalDuration, dailyStats.length),
+                ),
+                SliverToBoxAdapter(child: _buildSectionTitle()),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+                  sliver: SliverList.builder(
+                    itemCount: dailyStats.length,
+                    itemBuilder: (context, index) {
+                      final entry = dailyStats.entries.elementAt(index);
+                      return _buildDailyRow(context, entry.key, entry.value);
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildTopBar() {
+  Widget _buildTopBar(VoidCallback onRefresh) {
     return SafeArea(
       bottom: false,
       child: Padding(
@@ -117,7 +89,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               GlassIconButton(
                 icon: Icons.refresh_rounded,
                 tooltip: '刷新统计',
-                onPressed: _loadStats,
+                onPressed: onRefresh,
               ),
             ],
           ),
@@ -126,7 +98,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  Widget _buildOverview(int totalDuration) {
+  Widget _buildOverview(int totalDuration, int dayCount) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       child: Container(
@@ -169,7 +141,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '覆盖 ${_dailyStats.length} 天',
+                    '覆盖 $dayCount 天',
                     style: const TextStyle(color: Colors.white60),
                   ),
                 ],
@@ -205,7 +177,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  Widget _buildDailyRow(String date, int duration) {
+  Widget _buildDailyRow(BuildContext context, String date, int duration) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(16),
@@ -235,7 +207,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _formatDate(date),
+                  TimeFormatter.formatDisplayDateSimple(date),
                   style: const TextStyle(
                     color: AppColors.ink,
                     fontWeight: FontWeight.w800,
@@ -280,17 +252,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     if (hours > 0) return '$hours小时$minutes分';
     if (minutes > 0) return '$minutes分$secs秒';
     return '$secs秒';
-  }
-
-  String _formatDate(String dateStr) {
-    try {
-      return DateFormat(
-        'MM月dd日 EEEE',
-        'zh_CN',
-      ).format(DateTime.parse(dateStr));
-    } catch (_) {
-      return dateStr;
-    }
   }
 }
 
