@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../models/timer_record.dart';
 import '../services/database_service.dart';
+import '../utils/time_formatter.dart';
 
 @immutable
 class DailyStatPoint {
@@ -28,6 +29,23 @@ class TagStatItem {
   final String tag;
   final int durationSeconds;
   final double percentage;
+}
+
+@immutable
+class ImportBackupResult {
+  const ImportBackupResult({
+    required this.importedCount,
+    required this.duplicateCount,
+    required this.skippedCount,
+    this.errorMessage,
+  });
+
+  final int importedCount;
+  final int duplicateCount;
+  final int skippedCount;
+  final String? errorMessage;
+
+  bool get hasError => errorMessage != null;
 }
 
 /// 统一管理计时记录与统计状态，确保各页面数据自动同步。
@@ -360,6 +378,134 @@ class RecordsProvider extends ChangeNotifier {
           .toList(),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  DateTime? _parseImportDateTime(dynamic raw) {
+    if (raw is String) {
+      return DateTime.tryParse(raw);
+    }
+    if (raw is int) {
+      return DateTime.fromMillisecondsSinceEpoch(raw);
+    }
+    return null;
+  }
+
+  List<String>? _parseImportTags(dynamic raw) {
+    if (raw is List) {
+      final list = raw
+          .map((item) => item.toString().trim())
+          .where((item) => item.isNotEmpty)
+          .toList();
+      return list.isEmpty ? null : list;
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      final list = raw
+          .split(',')
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty)
+          .toList();
+      return list.isEmpty ? null : list;
+    }
+    return null;
+  }
+
+  Future<ImportBackupResult> importRecordsFromJson(String rawJson) async {
+    final trimmed = rawJson.trim();
+    if (trimmed.isEmpty) {
+      return const ImportBackupResult(
+        importedCount: 0,
+        duplicateCount: 0,
+        skippedCount: 0,
+        errorMessage: '请先粘贴 JSON 备份内容',
+      );
+    }
+
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return const ImportBackupResult(
+        importedCount: 0,
+        duplicateCount: 0,
+        skippedCount: 0,
+        errorMessage: 'JSON 格式无效，请检查备份内容',
+      );
+    }
+
+    final List<dynamic>? rawRecords;
+    if (decoded is Map && decoded['records'] is List) {
+      rawRecords = decoded['records'] as List<dynamic>;
+    } else if (decoded is List) {
+      rawRecords = decoded;
+    } else {
+      return const ImportBackupResult(
+        importedCount: 0,
+        duplicateCount: 0,
+        skippedCount: 0,
+        errorMessage: '未找到有效的 records 记录列表',
+      );
+    }
+
+    if (!_hasLoadedRecords) {
+      await _fetchRecords();
+    }
+
+    final existingKeys = _allRecordsCache
+        .map((r) => '${r.startTime.millisecondsSinceEpoch}_${r.duration}_${r.date}')
+        .toSet();
+
+    final toInsert = <TimerRecord>[];
+    var duplicateCount = 0;
+    var skippedCount = 0;
+
+    for (final item in rawRecords) {
+      if (item is! Map) {
+        skippedCount++;
+        continue;
+      }
+
+      final startTime = _parseImportDateTime(item['startTime']);
+      final rawDuration = item['duration'];
+      if (startTime == null || rawDuration is! int || rawDuration <= 0) {
+        skippedCount++;
+        continue;
+      }
+
+      final endTime = _parseImportDateTime(item['endTime']);
+      final rawDate = item['date'];
+      final date = (rawDate is String && rawDate.trim().isNotEmpty)
+          ? rawDate.trim()
+          : TimeFormatter.formatDate(startTime);
+      final tags = _parseImportTags(item['tags']);
+
+      final signature =
+          '${startTime.millisecondsSinceEpoch}_${rawDuration}_$date';
+      if (!existingKeys.add(signature)) {
+        duplicateCount++;
+        continue;
+      }
+
+      toInsert.add(
+        TimerRecord(
+          startTime: startTime,
+          endTime: endTime,
+          duration: rawDuration,
+          tags: tags,
+          date: date,
+        ),
+      );
+    }
+
+    if (toInsert.isNotEmpty) {
+      await _databaseService.insertRecordsBatch(toInsert);
+      await loadAll(silent: true);
+    }
+
+    return ImportBackupResult(
+      importedCount: toInsert.length,
+      duplicateCount: duplicateCount,
+      skippedCount: skippedCount,
+    );
   }
 
   void clearTodayError() {

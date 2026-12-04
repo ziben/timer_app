@@ -29,6 +29,51 @@ class StatisticsScreen extends StatelessWidget {
       );
   }
 
+  Future<void> _showImportBackupSheet(
+    BuildContext context,
+    RecordsProvider recordsProvider,
+  ) async {
+    HapticFeedback.selectionClick();
+    final result = await showModalBottomSheet<ImportBackupResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ImportBackupSheet(recordsProvider: recordsProvider),
+    );
+
+    if (result == null || !context.mounted) return;
+
+    final String message;
+    if (result.importedCount > 0) {
+      if (result.duplicateCount > 0 && result.skippedCount > 0) {
+        message =
+            '已导入 ${result.importedCount} 条记录（跳过 ${result.duplicateCount} 条重复、${result.skippedCount} 条无效）';
+      } else if (result.duplicateCount > 0) {
+        message =
+            '已导入 ${result.importedCount} 条记录（跳过 ${result.duplicateCount} 条重复）';
+      } else if (result.skippedCount > 0) {
+        message =
+            '已导入 ${result.importedCount} 条记录（跳过 ${result.skippedCount} 条无效）';
+      } else {
+        message = '已导入 ${result.importedCount} 条记录';
+      }
+    } else {
+      final skippedPart =
+          result.skippedCount > 0 ? '，${result.skippedCount} 条无效' : '';
+      message = '未新增记录（${result.duplicateCount} 条已存在$skippedPart）';
+    }
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 104),
+          content: Text(message),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<RecordsProvider>(
@@ -50,6 +95,8 @@ class StatisticsScreen extends StatelessWidget {
               SliverToBoxAdapter(
                 child: _buildTopBar(
                   context,
+                  onImport: () =>
+                      _showImportBackupSheet(context, recordsProvider),
                   onRefresh: () {
                     HapticFeedback.selectionClick();
                     recordsProvider.loadStats();
@@ -114,6 +161,7 @@ class StatisticsScreen extends StatelessWidget {
 
   Widget _buildTopBar(
     BuildContext context, {
+    required VoidCallback onImport,
     required VoidCallback onRefresh,
     required VoidCallback? onExport,
   }) {
@@ -139,6 +187,12 @@ class StatisticsScreen extends StatelessWidget {
                   ),
                 ),
               ),
+              GlassIconButton(
+                icon: Icons.download_rounded,
+                tooltip: '导入 JSON 备份',
+                onPressed: onImport,
+              ),
+              const SizedBox(width: 6),
               if (onExport != null) ...[
                 GlassIconButton(
                   icon: Icons.copy_all_rounded,
@@ -568,6 +622,134 @@ class _EmptyStats extends StatelessWidget {
         child: Text(
           '完成第一次计时后，这里会显示你的专注趋势。',
           style: TextStyle(color: palette.muted, fontSize: 15),
+        ),
+      ),
+    );
+  }
+}
+
+class _ImportBackupSheet extends StatefulWidget {
+  const _ImportBackupSheet({required this.recordsProvider});
+
+  final RecordsProvider recordsProvider;
+
+  @override
+  State<_ImportBackupSheet> createState() => _ImportBackupSheetState();
+}
+
+class _ImportBackupSheetState extends State<_ImportBackupSheet> {
+  final TextEditingController _controller = TextEditingController();
+  String? _inlineError;
+  bool _isImporting = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pasteFromClipboard() async {
+    HapticFeedback.selectionClick();
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = data?.text;
+    if (text != null && text.isNotEmpty) {
+      setState(() {
+        _controller.text = text;
+        _inlineError = null;
+      });
+    }
+  }
+
+  Future<void> _submitImport() async {
+    if (_isImporting) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isImporting = true;
+      _inlineError = null;
+    });
+
+    final res = await widget.recordsProvider
+        .importRecordsFromJson(_controller.text);
+    if (!mounted) return;
+
+    if (res.hasError) {
+      setState(() {
+        _isImporting = false;
+        _inlineError = res.errorMessage;
+      });
+      return;
+    }
+
+    Navigator.of(context).pop(res);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: LiquidGlassSurface(
+            borderRadius: BorderRadius.circular(30),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            semanticLabel: '导入备份',
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '导入备份',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: _isImporting ? null : _pasteFromClipboard,
+                        child: const Text('粘贴'),
+                      ),
+                      TextButton(
+                        onPressed: _isImporting ? null : _submitImport,
+                        child: Text(_isImporting ? '导入中...' : '导入'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _controller,
+                    minLines: 4,
+                    maxLines: 6,
+                    onChanged: (_) {
+                      if (_inlineError != null) {
+                        setState(() => _inlineError = null);
+                      }
+                    },
+                    decoration: const InputDecoration(
+                      hintText: '粘贴之前导出的 JSON 备份内容',
+                    ),
+                  ),
+                  if (_inlineError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _inlineError!,
+                      style: TextStyle(
+                        color: palette.danger,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

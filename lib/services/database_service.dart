@@ -306,6 +306,29 @@ class DatabaseService {
     }
   }
 
+  /// 批量插入记录（事务写入，自动分配新 ID）
+  Future<int> insertRecordsBatch(List<TimerRecord> records) async {
+    if (records.isEmpty) return 0;
+    try {
+      final db = await database;
+      await db.transaction((txn) async {
+        final batch = txn.batch();
+        for (final record in records) {
+          final data = Map<String, dynamic>.from(record.toMap())..remove('id');
+          batch.insert('timer_records', data);
+        }
+        await batch.commit(noResult: true);
+      });
+      return records.length;
+    } catch (e, stackTrace) {
+      if (kDebugMode) {
+        print('批量插入记录失败: $e');
+        print(stackTrace);
+      }
+      rethrow;
+    }
+  }
+
   /// 关闭数据库连接
   ///
   /// 在应用退出时调用，释放数据库资源

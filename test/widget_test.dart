@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -486,4 +487,149 @@ void main() {
     recordsProvider.dispose();
     themeProvider.dispose();
   });
+
+  test(
+    'RecordsProvider imports JSON backup with deduplication and validation',
+    () async {
+      final now = DateTime.now();
+      final today = DateFormat('yyyy-MM-dd').format(now);
+      final id1 = await DatabaseService.instance.insertRecord(
+        TimerRecord(
+          startTime: now.subtract(const Duration(minutes: 10)),
+          endTime: now.subtract(const Duration(minutes: 5)),
+          duration: 300,
+          tags: ['备份测试'],
+          date: today,
+        ),
+      );
+      final id2 = await DatabaseService.instance.insertRecord(
+        TimerRecord(
+          startTime: now.subtract(const Duration(minutes: 4)),
+          endTime: now,
+          duration: 240,
+          tags: ['复习'],
+          date: today,
+        ),
+      );
+
+      final provider = RecordsProvider();
+      await provider.loadAll();
+      final backupJson = provider.exportRecordsAsJson();
+
+      // 清空本地记录后重新导入
+      await provider.deleteRecord(id1);
+      await provider.deleteRecord(id2);
+      expect(provider.records, isEmpty);
+
+      final firstImport = await provider.importRecordsFromJson(backupJson);
+      expect(firstImport.hasError, false);
+      expect(firstImport.importedCount, 2);
+      expect(firstImport.duplicateCount, 0);
+      expect(firstImport.skippedCount, 0);
+      expect(provider.records.length, 2);
+
+      // 重复导入同一份备份：全部去重
+      final duplicateImport = await provider.importRecordsFromJson(backupJson);
+      expect(duplicateImport.hasError, false);
+      expect(duplicateImport.importedCount, 0);
+      expect(duplicateImport.duplicateCount, 2);
+      expect(duplicateImport.skippedCount, 0);
+
+      // 含无效条目的混合数组
+      final mixedPayload = jsonEncode({
+        'records': [
+          {
+            'startTime': now.subtract(const Duration(hours: 1)).toIso8601String(),
+            'duration': 180,
+            'tags': ['新条目'],
+          },
+          {'startTime': 'not-a-date', 'duration': 60},
+          {'startTime': now.toIso8601String(), 'duration': 0},
+        ],
+      });
+      final mixedImport = await provider.importRecordsFromJson(mixedPayload);
+      expect(mixedImport.hasError, false);
+      expect(mixedImport.importedCount, 1);
+      expect(mixedImport.skippedCount, 2);
+      expect(provider.records.length, 3);
+
+      // 非法 JSON 返回错误
+      final invalidImport = await provider.importRecordsFromJson('{invalid');
+      expect(invalidImport.hasError, true);
+
+      provider.dispose();
+    },
+  );
+
+  testWidgets(
+    'StatisticsScreen shows import backup action in empty state and imports records',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final recordsProvider = RecordsProvider();
+      await tester.runAsync(() => recordsProvider.loadAll());
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<RecordsProvider>.value(
+          value: recordsProvider,
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const StatisticsScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('完成第一次计时后，这里会显示你的专注趋势。'), findsOneWidget);
+      expect(find.byTooltip('导入 JSON 备份'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('导入 JSON 备份'));
+      await tester.pumpAndSettle();
+
+      final now = DateTime.now();
+      final backupPayload = jsonEncode({
+        'records': [
+          {
+            'startTime': now.subtract(const Duration(minutes: 3)).toIso8601String(),
+            'endTime': now.toIso8601String(),
+            'duration': 180,
+            'tags': ['导入测试'],
+          },
+        ],
+      });
+
+      await tester.enterText(find.byType(TextField), backupPayload);
+      await tester.pump();
+
+      final synced = Completer<void>();
+      void onProviderChanged() {
+        if (recordsProvider.records.isNotEmpty &&
+            recordsProvider.dailyStats.isNotEmpty &&
+            !synced.isCompleted) {
+          synced.complete();
+        }
+      }
+      recordsProvider.addListener(onProviderChanged);
+
+      await tester.tap(find.text('导入'));
+      await tester.pump();
+      for (var i = 0; i < 40 && !synced.isCompleted; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
+      recordsProvider.removeListener(onProviderChanged);
+      expect(synced.isCompleted, true);
+      await tester.pumpAndSettle();
+
+      expect(find.text('近 7 天趋势'), findsOneWidget);
+      expect(find.text('标签分布'), findsOneWidget);
+      expect(find.text('导入测试'), findsOneWidget);
+
+      recordsProvider.dispose();
+    },
+  );
 }
