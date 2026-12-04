@@ -10,19 +10,23 @@ class RecordsProvider extends ChangeNotifier {
       : _databaseService = databaseService ?? DatabaseService.instance;
 
   final DatabaseService _databaseService;
+  bool _disposed = false;
 
   List<TimerRecord> _todayRecords = [];
   bool _isLoadingToday = false;
+  bool _hasLoadedToday = false;
   String? _todayError;
 
   List<TimerRecord> _records = [];
   Map<String, List<TimerRecord>> _groupedRecords = {};
   bool _isLoadingRecords = false;
+  bool _hasLoadedRecords = false;
   String? _recordsError;
   String? _selectedDate;
 
   Map<String, int> _dailyStats = {};
   bool _isLoadingStats = false;
+  bool _hasLoadedStats = false;
   String? _statsError;
 
   List<TimerRecord> get todayRecords => List.unmodifiable(_todayRecords);
@@ -40,36 +44,27 @@ class RecordsProvider extends ChangeNotifier {
   bool get isLoadingStats => _isLoadingStats;
   String? get statsError => _statsError;
 
-  Future<void> loadAll() async {
-    await Future.wait([
-      loadTodayRecords(),
-      loadRecords(),
-      loadStats(),
-    ]);
-  }
-
-  Future<void> loadTodayRecords() async {
-    _isLoadingToday = true;
-    _todayError = null;
-    notifyListeners();
-
-    try {
-      final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      _todayRecords = await _databaseService.getRecordsByDate(today);
-    } catch (error) {
-      _todayError = '今天的记录加载失败，请稍后重试。';
-      debugPrint('加载今日记录失败: $error');
-    } finally {
-      _isLoadingToday = false;
+  void _safeNotify() {
+    if (!_disposed) {
       notifyListeners();
     }
   }
 
-  Future<void> loadRecords() async {
-    _isLoadingRecords = true;
-    _recordsError = null;
-    notifyListeners();
+  Future<void> _fetchTodayRecords() async {
+    try {
+      final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      _todayRecords = await _databaseService.getRecordsByDate(today);
+      _todayError = null;
+    } catch (error) {
+      _todayError = '今天的记录加载失败，请稍后重试。';
+      debugPrint('加载今日记录失败: $error');
+    } finally {
+      _hasLoadedToday = true;
+      _isLoadingToday = false;
+    }
+  }
 
+  Future<void> _fetchRecords() async {
     try {
       final fetched = _selectedDate != null
           ? await _databaseService.getRecordsByDate(_selectedDate!)
@@ -82,13 +77,78 @@ class RecordsProvider extends ChangeNotifier {
 
       _records = fetched;
       _groupedRecords = grouped;
+      _recordsError = null;
     } catch (error) {
       _recordsError = '记录加载失败，请稍后重试。';
       debugPrint('加载记录失败: $error');
     } finally {
+      _hasLoadedRecords = true;
       _isLoadingRecords = false;
-      notifyListeners();
     }
+  }
+
+  Future<void> _fetchStats() async {
+    try {
+      _dailyStats = await _databaseService.getDailyStats();
+      _statsError = null;
+    } catch (error) {
+      _statsError = '统计数据加载失败，请稍后重试。';
+      debugPrint('加载统计失败: $error');
+    } finally {
+      _hasLoadedStats = true;
+      _isLoadingStats = false;
+    }
+  }
+
+  Future<void> loadAll({bool silent = false}) async {
+    var shouldShowLoading = false;
+    if (!silent) {
+      if (!_hasLoadedToday) {
+        _isLoadingToday = true;
+        shouldShowLoading = true;
+      }
+      if (!_hasLoadedRecords) {
+        _isLoadingRecords = true;
+        shouldShowLoading = true;
+      }
+      if (!_hasLoadedStats) {
+        _isLoadingStats = true;
+        shouldShowLoading = true;
+      }
+      if (shouldShowLoading) {
+        _safeNotify();
+      }
+    }
+
+    await Future.wait([
+      _fetchTodayRecords(),
+      _fetchRecords(),
+      _fetchStats(),
+    ]);
+
+    _safeNotify();
+  }
+
+  Future<void> loadTodayRecords() async {
+    if (!_hasLoadedToday) {
+      _isLoadingToday = true;
+      _todayError = null;
+      _safeNotify();
+    }
+
+    await _fetchTodayRecords();
+    _safeNotify();
+  }
+
+  Future<void> loadRecords() async {
+    if (!_hasLoadedRecords) {
+      _isLoadingRecords = true;
+      _recordsError = null;
+      _safeNotify();
+    }
+
+    await _fetchRecords();
+    _safeNotify();
   }
 
   Future<void> setSelectedDate(String? date) async {
@@ -97,36 +157,37 @@ class RecordsProvider extends ChangeNotifier {
   }
 
   Future<void> loadStats() async {
-    _isLoadingStats = true;
-    _statsError = null;
-    notifyListeners();
-
-    try {
-      _dailyStats = await _databaseService.getDailyStats();
-    } catch (error) {
-      _statsError = '统计数据加载失败，请稍后重试。';
-      debugPrint('加载统计失败: $error');
-    } finally {
-      _isLoadingStats = false;
-      notifyListeners();
+    if (!_hasLoadedStats) {
+      _isLoadingStats = true;
+      _statsError = null;
+      _safeNotify();
     }
+
+    await _fetchStats();
+    _safeNotify();
   }
 
   Future<bool> deleteRecord(int id) async {
     try {
       await _databaseService.deleteRecord(id);
-      await loadAll();
+      await loadAll(silent: true);
       return true;
     } catch (error) {
       _recordsError = '删除记录失败，请稍后重试。';
       debugPrint('删除记录失败: $error');
-      notifyListeners();
+      _safeNotify();
       return false;
     }
   }
 
   void clearTodayError() {
     _todayError = null;
-    notifyListeners();
+    _safeNotify();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

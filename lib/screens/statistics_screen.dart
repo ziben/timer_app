@@ -131,7 +131,7 @@ class StatisticsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 7),
                   Text(
-                    _formatDuration(totalDuration),
+                    TimeFormatter.formatDurationCompactChinese(totalDuration),
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 32,
@@ -219,7 +219,7 @@ class StatisticsScreen extends StatelessWidget {
             ),
           ),
           Text(
-            _formatDuration(duration),
+            TimeFormatter.formatDurationCompactChinese(duration),
             style: const TextStyle(
               color: AppColors.accentStrong,
               fontWeight: FontWeight.w800,
@@ -243,15 +243,6 @@ class StatisticsScreen extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  String _formatDuration(int seconds) {
-    final hours = seconds ~/ 3600;
-    final minutes = (seconds % 3600) ~/ 60;
-    final secs = seconds % 60;
-    if (hours > 0) return '$hours小时$minutes分';
-    if (minutes > 0) return '$minutes分$secs秒';
-    return '$secs秒';
   }
 }
 

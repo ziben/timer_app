@@ -40,7 +40,9 @@ class MyApp extends StatelessWidget {
           create: (_) => TimerProvider()..loadPreferences(),
           update: (_, recordsProvider, timerProvider) {
             final provider = timerProvider ?? (TimerProvider()..loadPreferences());
-            provider.setOnRecordSaved(recordsProvider.loadAll);
+            provider.setOnRecordSaved(
+              () => recordsProvider.loadAll(silent: true),
+            );
             return provider;
           },
         ),

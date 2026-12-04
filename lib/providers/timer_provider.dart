@@ -38,6 +38,7 @@ class TimerProvider extends ChangeNotifier {
   bool _isRunning = false;
   bool _isCountdown = false;
   bool _isSaving = false;
+  bool _isCompletingCountdown = false;
   List<String> _tags = [];
   String? _errorMessage;
   final StreamController<bool> _countdownCompleted =
@@ -89,6 +90,12 @@ class TimerProvider extends ChangeNotifier {
   /// 错误信息
   String? get errorMessage => _errorMessage;
 
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
   /// 设置标签
   ///
   /// 更新当前标签列表并通知监听器
@@ -98,7 +105,7 @@ class TimerProvider extends ChangeNotifier {
   void setTags(List<String> tags) {
     _tags = List.from(tags);
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 绑定记录保存成功回调（用于跨页同步刷新）。
@@ -124,7 +131,7 @@ class TimerProvider extends ChangeNotifier {
         _countdownDurationMilliseconds = savedSeconds * 1000;
         changed = true;
       }
-      if (changed) notifyListeners();
+      if (changed) _safeNotify();
     } catch (e) {
       debugPrint('加载偏好设置失败: $e');
     }
@@ -149,7 +156,7 @@ class TimerProvider extends ChangeNotifier {
     _isCountdown = enabled;
     _elapsedMilliseconds = 0;
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
     unawaited(_savePreferences());
   }
 
@@ -158,7 +165,7 @@ class TimerProvider extends ChangeNotifier {
     if (_isRunning || _startTime != null || seconds <= 0) return;
     _countdownDurationMilliseconds = seconds * 1000;
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
     unawaited(_savePreferences());
   }
 
@@ -187,7 +194,7 @@ class TimerProvider extends ChangeNotifier {
     _errorMessage = null;
 
     _startPeriodicTimer();
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 暂停计时器
@@ -207,7 +214,7 @@ class TimerProvider extends ChangeNotifier {
     _resumeTime = null;
     _elapsedMilliseconds = _accumulatedMilliseconds; // 同步一次显示时间
 
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 继续计时器
@@ -220,7 +227,7 @@ class TimerProvider extends ChangeNotifier {
     _resumeTime = DateTime.now();
 
     _startPeriodicTimer();
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 启动周期性定时器
@@ -230,6 +237,7 @@ class TimerProvider extends ChangeNotifier {
     _timer = Timer.periodic(
       const Duration(milliseconds: AppConstants.timerUpdateIntervalMs),
       (timer) {
+        if (_disposed || _isCompletingCountdown || _isSaving) return;
         if (_resumeTime != null) {
           _elapsedMilliseconds = _accumulatedMilliseconds +
               DateTime.now().difference(_resumeTime!).inMilliseconds;
@@ -239,23 +247,37 @@ class TimerProvider extends ChangeNotifier {
             unawaited(_completeCountdown());
             return;
           }
-          notifyListeners();
+          _safeNotify();
         }
       },
     );
   }
 
   Future<void> _completeCountdown() async {
+    if (_disposed || _isCompletingCountdown || _isSaving || _startTime == null) {
+      return;
+    }
+    _isCompletingCountdown = true;
     _timer?.cancel();
-    unawaited(_playCountdownAlert());
-    final saved = await stopTimer();
-    if (!_countdownCompleted.isClosed) {
-      _countdownCompleted.add(saved);
+    _isRunning = false;
+    _resumeTime = null;
+    _accumulatedMilliseconds = _countdownDurationMilliseconds;
+    _elapsedMilliseconds = _countdownDurationMilliseconds;
+
+    try {
+      unawaited(_playCountdownAlert());
+      final saved = await stopTimer();
+      if (!_countdownCompleted.isClosed) {
+        _countdownCompleted.add(saved);
+      }
+    } finally {
+      _isCompletingCountdown = false;
     }
   }
 
   /// 从后台切回前台时立即同步时钟并检查倒计时是否结束。
   void syncWithClock() {
+    if (_disposed || _isCompletingCountdown || _isSaving) return;
     if (!_isRunning || _resumeTime == null) return;
     _elapsedMilliseconds = _accumulatedMilliseconds +
         DateTime.now().difference(_resumeTime!).inMilliseconds;
@@ -265,7 +287,7 @@ class TimerProvider extends ChangeNotifier {
       unawaited(_completeCountdown());
       return;
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 停止计时器并保存记录
@@ -323,7 +345,7 @@ class TimerProvider extends ChangeNotifier {
         print(stackTrace);
       }
       // 通知监听器显示错误
-      notifyListeners();
+      _safeNotify();
       return false;
     } finally {
       _isSaving = false;
@@ -343,7 +365,7 @@ class TimerProvider extends ChangeNotifier {
     _isRunning = false;
     _tags = [];
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 重置计时器（公共接口）
@@ -358,7 +380,7 @@ class TimerProvider extends ChangeNotifier {
   /// 清除当前的错误状态。
   void clearError() {
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
   }
 
   @override

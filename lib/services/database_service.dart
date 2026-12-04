@@ -19,14 +19,24 @@ class DatabaseService {
   static DatabaseService get instance => _instance;
 
   Database? _database;
+  Future<Database>? _initFuture;
+
+  @visibleForTesting
+  String? databasePathOverride;
 
   /// 获取数据库实例
   ///
   /// 如果数据库未初始化，会自动调用 [_initDatabase] 进行初始化
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDatabase();
-    return _database!;
+    _initFuture ??= _initDatabase().then((db) {
+      _database = db;
+      return db;
+    }).catchError((Object error, StackTrace stackTrace) {
+      _initFuture = null;
+      throw error;
+    });
+    return _initFuture!;
   }
 
   /// 初始化数据库
@@ -34,7 +44,8 @@ class DatabaseService {
   /// 设置数据库路径、版本号，并注册创建和升级回调
   Future<Database> _initDatabase() async {
     try {
-      String path = join(await getDatabasesPath(), 'timer_app.db');
+      final path =
+          databasePathOverride ?? join(await getDatabasesPath(), 'timer_app.db');
       if (kDebugMode) {
         print('Database path: $path');
       }
@@ -259,6 +270,7 @@ class DatabaseService {
   ///
   /// 在应用退出时调用，释放数据库资源
   Future<void> close() async {
+    _initFuture = null;
     if (_database != null) {
       await _database!.close();
       _database = null;

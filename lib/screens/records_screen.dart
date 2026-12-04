@@ -30,11 +30,21 @@ class _RecordsScreenState extends State<RecordsScreen> {
   }
 
   Future<void> _selectDate(RecordsProvider recordsProvider) async {
+    final now = DateTime.now();
+    final parsed = recordsProvider.selectedDate != null
+        ? DateTime.tryParse(recordsProvider.selectedDate!)
+        : null;
+    final initialDate = (parsed != null &&
+            !parsed.isBefore(DateTime(2020)) &&
+            !parsed.isAfter(now))
+        ? parsed
+        : now;
+
     final picked = await showDatePicker(
       context: context,
-      initialDate: DateTime.now(),
+      initialDate: initialDate,
       firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
+      lastDate: now,
     );
 
     if (picked != null && mounted) {

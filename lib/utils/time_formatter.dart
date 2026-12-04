@@ -30,6 +30,15 @@ class TimeFormatter {
     }
   }
 
+  static String formatDurationCompactChinese(int seconds) {
+    final hours = seconds ~/ 3600;
+    final minutes = (seconds % 3600) ~/ 60;
+    final secs = seconds % 60;
+    if (hours > 0) return '$hours小时$minutes分';
+    if (minutes > 0) return '$minutes分$secs秒';
+    return '$secs秒';
+  }
+
   static String formatTime(DateTime dateTime) {
     return DateFormat(AppConstants.displayTimeFormat).format(dateTime);
   }

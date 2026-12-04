@@ -102,13 +102,25 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
           SliverToBoxAdapter(child: _buildTopBar()),
           SliverToBoxAdapter(child: _buildTimerContent()),
           SliverToBoxAdapter(
-            child: Consumer<RecordsProvider>(
-              builder: (context, recordsProvider, _) {
-                final error = recordsProvider.todayError;
+            child: Selector<TimerProvider, String?>(
+              selector: (_, p) => p.errorMessage,
+              builder: (context, error, _) {
                 if (error == null) return const SizedBox.shrink();
                 return _buildErrorMessage(
                   error,
-                  recordsProvider.clearTodayError,
+                  () => context.read<TimerProvider>().clearError(),
+                );
+              },
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Selector<RecordsProvider, String?>(
+              selector: (_, p) => p.todayError,
+              builder: (context, error, _) {
+                if (error == null) return const SizedBox.shrink();
+                return _buildErrorMessage(
+                  error,
+                  () => context.read<RecordsProvider>().clearTodayError(),
                 );
               },
             ),
