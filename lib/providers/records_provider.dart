@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/timer_record.dart';
 import '../services/database_service.dart';
@@ -48,128 +48,80 @@ class ImportBackupResult {
   bool get hasError => errorMessage != null;
 }
 
-/// 统一管理计时记录与统计状态，确保各页面数据自动同步。
+/// 统一管理计时记录与统计状态，单次 SQLite 查询 + 单趟 O(N) 派生缓存。
 class RecordsProvider extends ChangeNotifier {
   RecordsProvider({DatabaseService? databaseService})
       : _databaseService = databaseService ?? DatabaseService.instance;
 
+  static const _prefDailyGoalMinutes = 'app_daily_goal_minutes';
+
   final DatabaseService _databaseService;
   bool _disposed = false;
+  Future<void> _prefsQueue = Future.value();
 
-  List<TimerRecord> _todayRecords = [];
+  int _dailyGoalMinutes = 60;
+  bool _hasLoadedGoal = false;
+
+  List<TimerRecord> _todayRecords = const [];
+  int _todayTotalDuration = 0;
   bool _isLoadingToday = false;
   bool _hasLoadedToday = false;
   String? _todayError;
 
-  List<TimerRecord> _allRecordsCache = [];
-  List<TimerRecord> _records = [];
-  Map<String, List<TimerRecord>> _groupedRecords = {};
+  List<TimerRecord> _allRecordsCache = const [];
+  List<TimerRecord> _records = const [];
+  Map<String, List<TimerRecord>> _groupedRecords = const {};
+  List<String> _sortedGroupDates = const [];
+  List<String> _availableFilterTags = const [];
   bool _isLoadingRecords = false;
   bool _hasLoadedRecords = false;
   String? _recordsError;
   String? _selectedDate;
   String? _selectedTag;
 
-  Map<String, int> _dailyStats = {};
+  Map<String, int> _dailyStats = const {};
+  List<MapEntry<String, int>> _dailyStatsEntries = const [];
+  List<DailyStatPoint> _last7DaysStats = const [];
+  List<TagStatItem> _tagStats = const [];
+  int _currentStreakDays = 0;
   bool _isLoadingStats = false;
   bool _hasLoadedStats = false;
   String? _statsError;
 
-  List<TimerRecord> get todayRecords => List.unmodifiable(_todayRecords);
+  List<TimerRecord> get todayRecords => _todayRecords;
   bool get isLoadingToday => _isLoadingToday;
   String? get todayError => _todayError;
 
-  int get todayTotalDuration =>
-      _todayRecords.fold(0, (sum, record) => sum + record.duration);
+  int get todayTotalDuration => _todayTotalDuration;
 
-  List<TimerRecord> get records => List.unmodifiable(_records);
-  Map<String, List<TimerRecord>> get groupedRecords =>
-      Map.unmodifiable(_groupedRecords);
+  int get dailyGoalMinutes => _dailyGoalMinutes;
+  int get dailyGoalSeconds => _dailyGoalMinutes * 60;
+
+  double get todayGoalProgress => _dailyGoalMinutes <= 0
+      ? 0.0
+      : (_todayTotalDuration / dailyGoalSeconds).clamp(0.0, 1.0);
+
+  bool get isTodayGoalReached =>
+      _dailyGoalMinutes > 0 && _todayTotalDuration >= dailyGoalSeconds;
+
+  List<TimerRecord> get records => _records;
+  Map<String, List<TimerRecord>> get groupedRecords => _groupedRecords;
+  List<String> get sortedGroupDates => _sortedGroupDates;
   bool get isLoadingRecords => _isLoadingRecords;
   String? get recordsError => _recordsError;
   String? get selectedDate => _selectedDate;
   String? get selectedTag => _selectedTag;
 
-  List<String> get availableFilterTags {
-    final seen = <String>{};
-    for (final record in _allRecordsCache) {
-      final tags = record.tags;
-      if (tags == null) continue;
-      for (final tag in tags) {
-        if (tag.trim().isNotEmpty) {
-          seen.add(tag);
-        }
-      }
-    }
-    return seen.toList();
-  }
+  List<String> get availableFilterTags => _availableFilterTags;
 
-  Map<String, int> get dailyStats => Map.unmodifiable(_dailyStats);
+  Map<String, int> get dailyStats => _dailyStats;
+  List<MapEntry<String, int>> get dailyStatsEntries => _dailyStatsEntries;
   bool get isLoadingStats => _isLoadingStats;
   String? get statsError => _statsError;
 
-  List<DailyStatPoint> get last7DaysStats {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final points = <DailyStatPoint>[];
-    for (var offset = 6; offset >= 0; offset--) {
-      final day = today.subtract(Duration(days: offset));
-      final dateStr = DateFormat('yyyy-MM-dd').format(day);
-      points.add(
-        DailyStatPoint(
-          date: dateStr,
-          durationSeconds: _dailyStats[dateStr] ?? 0,
-        ),
-      );
-    }
-    return points;
-  }
-
-  List<TagStatItem> get tagStats {
-    if (_allRecordsCache.isEmpty) return const [];
-    final totals = <String, int>{};
-    for (final record in _allRecordsCache) {
-      final tags = record.tags;
-      if (tags == null || tags.isEmpty) {
-        totals['未分类'] = (totals['未分类'] ?? 0) + record.duration;
-      } else {
-        for (final tag in tags) {
-          final key = tag.trim().isEmpty ? '未分类' : tag;
-          totals[key] = (totals[key] ?? 0) + record.duration;
-        }
-      }
-    }
-    final grandTotal = totals.values.fold<int>(0, (sum, v) => sum + v);
-    final entries = totals.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    return entries
-        .map(
-          (entry) => TagStatItem(
-            tag: entry.key,
-            durationSeconds: entry.value,
-            percentage: grandTotal > 0 ? entry.value / grandTotal : 0.0,
-          ),
-        )
-        .toList();
-  }
-
-  int get currentStreakDays {
-    if (_dailyStats.isEmpty) return 0;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final todayStr = DateFormat('yyyy-MM-dd').format(today);
-    var cursor = _dailyStats.containsKey(todayStr)
-        ? today
-        : today.subtract(const Duration(days: 1));
-    var streak = 0;
-    while (true) {
-      final key = DateFormat('yyyy-MM-dd').format(cursor);
-      if (!_dailyStats.containsKey(key)) break;
-      streak++;
-      cursor = cursor.subtract(const Duration(days: 1));
-    }
-    return streak;
-  }
+  List<DailyStatPoint> get last7DaysStats => _last7DaysStats;
+  List<TagStatItem> get tagStats => _tagStats;
+  int get currentStreakDays => _currentStreakDays;
 
   void _safeNotify() {
     if (!_disposed) {
@@ -178,65 +130,164 @@ class RecordsProvider extends ChangeNotifier {
   }
 
   void _applyRecordFilters() {
-    final filtered = _allRecordsCache.where((record) {
+    final filtered = <TimerRecord>[];
+    final grouped = <String, List<TimerRecord>>{};
+
+    for (final record in _allRecordsCache) {
       if (_selectedDate != null && record.date != _selectedDate) {
-        return false;
+        continue;
       }
       if (_selectedTag != null) {
         final tags = record.tags;
         if (tags == null || !tags.contains(_selectedTag)) {
-          return false;
+          continue;
         }
       }
-      return true;
-    }).toList();
-
-    final grouped = <String, List<TimerRecord>>{};
-    for (final record in filtered) {
+      filtered.add(record);
       grouped.putIfAbsent(record.date, () => []).add(record);
     }
 
-    _records = filtered;
-    _groupedRecords = grouped;
+    _records = List<TimerRecord>.unmodifiable(filtered);
+    _groupedRecords = Map<String, List<TimerRecord>>.unmodifiable({
+      for (final entry in grouped.entries)
+        entry.key: List<TimerRecord>.unmodifiable(entry.value),
+    });
+    final dates = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
+    _sortedGroupDates = List<String>.unmodifiable(dates);
   }
 
-  Future<void> _fetchTodayRecords() async {
+  void _rebuildDerivedState() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final todayStr = TimeFormatter.formatDate(today);
+
+    final todayList = <TimerRecord>[];
+    var todayDuration = 0;
+    final dailyTotals = <String, int>{};
+    final filterTagsSet = <String>{};
+    final tagTotals = <String, int>{};
+
+    final filtered = <TimerRecord>[];
+    final grouped = <String, List<TimerRecord>>{};
+
+    for (final record in _allRecordsCache) {
+      if (record.date == todayStr) {
+        todayList.add(record);
+        todayDuration += record.duration;
+      }
+
+      dailyTotals[record.date] =
+          (dailyTotals[record.date] ?? 0) + record.duration;
+
+      final tags = record.tags;
+      if (tags == null || tags.isEmpty) {
+        tagTotals['未分类'] = (tagTotals['未分类'] ?? 0) + record.duration;
+      } else {
+        for (final tag in tags) {
+          final trimmed = tag.trim();
+          if (trimmed.isNotEmpty) {
+            filterTagsSet.add(tag);
+            tagTotals[tag] = (tagTotals[tag] ?? 0) + record.duration;
+          } else {
+            tagTotals['未分类'] = (tagTotals['未分类'] ?? 0) + record.duration;
+          }
+        }
+      }
+
+      final matchesDate = _selectedDate == null || record.date == _selectedDate;
+      final matchesTag =
+          _selectedTag == null || (tags != null && tags.contains(_selectedTag));
+      if (matchesDate && matchesTag) {
+        filtered.add(record);
+        grouped.putIfAbsent(record.date, () => []).add(record);
+      }
+    }
+
+    _todayRecords = List<TimerRecord>.unmodifiable(todayList);
+    _todayTotalDuration = todayDuration;
+    _availableFilterTags = List<String>.unmodifiable(filterTagsSet);
+
+    _records = List<TimerRecord>.unmodifiable(filtered);
+    _groupedRecords = Map<String, List<TimerRecord>>.unmodifiable({
+      for (final entry in grouped.entries)
+        entry.key: List<TimerRecord>.unmodifiable(entry.value),
+    });
+    final sortedDates = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
+    _sortedGroupDates = List<String>.unmodifiable(sortedDates);
+
+    _dailyStats = Map<String, int>.unmodifiable(dailyTotals);
+    final dailyEntries = dailyTotals.entries.toList()
+      ..sort((a, b) => b.key.compareTo(a.key));
+    _dailyStatsEntries =
+        List<MapEntry<String, int>>.unmodifiable(dailyEntries);
+
+    if (tagTotals.isEmpty) {
+      _tagStats = const [];
+    } else {
+      final grandTotal = tagTotals.values.fold<int>(0, (sum, v) => sum + v);
+      final sortedTagEntries = tagTotals.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      _tagStats = List<TagStatItem>.unmodifiable(
+        sortedTagEntries.map(
+          (entry) => TagStatItem(
+            tag: entry.key,
+            durationSeconds: entry.value,
+            percentage: grandTotal > 0 ? entry.value / grandTotal : 0.0,
+          ),
+        ),
+      );
+    }
+
+    final points = <DailyStatPoint>[];
+    for (var offset = 6; offset >= 0; offset--) {
+      final day = today.subtract(Duration(days: offset));
+      final dateStr = TimeFormatter.formatDate(day);
+      points.add(
+        DailyStatPoint(
+          date: dateStr,
+          durationSeconds: dailyTotals[dateStr] ?? 0,
+        ),
+      );
+    }
+    _last7DaysStats = List<DailyStatPoint>.unmodifiable(points);
+
+    if (dailyTotals.isEmpty) {
+      _currentStreakDays = 0;
+    } else {
+      var cursor = dailyTotals.containsKey(todayStr)
+          ? today
+          : today.subtract(const Duration(days: 1));
+      var streak = 0;
+      while (true) {
+        final key = TimeFormatter.formatDate(cursor);
+        if (!dailyTotals.containsKey(key)) break;
+        streak++;
+        cursor = cursor.subtract(const Duration(days: 1));
+      }
+      _currentStreakDays = streak;
+    }
+  }
+
+  Future<void> _fetchAllAndDerive() async {
     try {
-      final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      _todayRecords = await _databaseService.getRecordsByDate(today);
+      final records = await _databaseService.getAllRecords();
+      if (_disposed) return;
+      _allRecordsCache = records;
+      _rebuildDerivedState();
       _todayError = null;
-    } catch (error) {
-      _todayError = '今天的记录加载失败，请稍后重试。';
-      debugPrint('加载今日记录失败: $error');
-    } finally {
-      _hasLoadedToday = true;
-      _isLoadingToday = false;
-    }
-  }
-
-  Future<void> _fetchRecords() async {
-    try {
-      _allRecordsCache = await _databaseService.getAllRecords();
-      _applyRecordFilters();
       _recordsError = null;
-    } catch (error) {
-      _recordsError = '记录加载失败，请稍后重试。';
-      debugPrint('加载记录失败: $error');
-    } finally {
-      _hasLoadedRecords = true;
-      _isLoadingRecords = false;
-    }
-  }
-
-  Future<void> _fetchStats() async {
-    try {
-      _dailyStats = await _databaseService.getDailyStats();
       _statsError = null;
     } catch (error) {
+      _todayError = '今天的记录加载失败，请稍后重试。';
+      _recordsError = '记录加载失败，请稍后重试。';
       _statsError = '统计数据加载失败，请稍后重试。';
-      debugPrint('加载统计失败: $error');
+      debugPrint('加载记录失败: $error');
     } finally {
+      _hasLoadedToday = true;
+      _hasLoadedRecords = true;
       _hasLoadedStats = true;
+      _isLoadingToday = false;
+      _isLoadingRecords = false;
       _isLoadingStats = false;
     }
   }
@@ -262,12 +313,79 @@ class RecordsProvider extends ChangeNotifier {
     }
 
     await Future.wait([
-      _fetchTodayRecords(),
-      _fetchRecords(),
-      _fetchStats(),
+      _fetchAllAndDerive(),
+      if (!_hasLoadedGoal) _fetchGoalPreference(),
     ]);
 
     _safeNotify();
+  }
+
+  Future<void> _fetchGoalPreference() async {
+    try {
+      await _prefsQueue;
+      final prefs = await SharedPreferences.getInstance();
+      if (_disposed) return;
+      final saved = prefs.getInt(_prefDailyGoalMinutes);
+      if (saved != null && saved >= 0) {
+        _dailyGoalMinutes = saved;
+      }
+      _hasLoadedGoal = true;
+    } catch (e) {
+      debugPrint('加载每日目标偏好失败: $e');
+    }
+  }
+
+  Future<void> loadGoalPreference() async {
+    await _fetchGoalPreference();
+    _safeNotify();
+  }
+
+  void setDailyGoalMinutes(int minutes) {
+    if (minutes < 0) return;
+    _dailyGoalMinutes = minutes;
+    _hasLoadedGoal = true;
+    _safeNotify();
+    _prefsQueue = _prefsQueue.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_prefDailyGoalMinutes, minutes);
+      } catch (e) {
+        debugPrint('保存每日目标偏好失败: $e');
+      }
+    });
+  }
+
+  Future<bool> addManualRecord({
+    required DateTime startTime,
+    required int durationSeconds,
+    List<String>? tags,
+  }) async {
+    if (durationSeconds <= 0) return false;
+    final cleanedList = tags
+        ?.map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toList();
+    final cleanedTags =
+        (cleanedList == null || cleanedList.isEmpty) ? null : cleanedList;
+
+    final record = TimerRecord(
+      startTime: startTime,
+      endTime: startTime.add(Duration(seconds: durationSeconds)),
+      duration: durationSeconds,
+      tags: cleanedTags,
+      date: TimeFormatter.formatDate(startTime),
+    );
+
+    try {
+      await _databaseService.insertRecord(record);
+      await loadAll(silent: true);
+      return true;
+    } catch (error) {
+      _recordsError = '补录记录失败，请稍后重试。';
+      debugPrint('补录记录失败: $error');
+      _safeNotify();
+      return false;
+    }
   }
 
   Future<void> loadTodayRecords() async {
@@ -277,7 +395,7 @@ class RecordsProvider extends ChangeNotifier {
       _safeNotify();
     }
 
-    await _fetchTodayRecords();
+    await _fetchAllAndDerive();
     _safeNotify();
   }
 
@@ -288,26 +406,28 @@ class RecordsProvider extends ChangeNotifier {
       _safeNotify();
     }
 
-    await _fetchRecords();
+    await _fetchAllAndDerive();
     _safeNotify();
   }
 
   Future<void> setSelectedDate(String? date) async {
     _selectedDate = date;
-    if (_hasLoadedRecords) {
-      _applyRecordFilters();
-      _safeNotify();
+    if (!_hasLoadedRecords) {
+      await loadRecords();
+      return;
     }
-    await loadRecords();
+    _applyRecordFilters();
+    _safeNotify();
   }
 
   Future<void> setSelectedTag(String? tag) async {
     _selectedTag = tag;
-    if (_hasLoadedRecords) {
-      _applyRecordFilters();
-      _safeNotify();
+    if (!_hasLoadedRecords) {
+      await loadRecords();
+      return;
     }
-    await loadRecords();
+    _applyRecordFilters();
+    _safeNotify();
   }
 
   Future<void> loadStats() async {
@@ -317,7 +437,7 @@ class RecordsProvider extends ChangeNotifier {
       _safeNotify();
     }
 
-    await _fetchStats();
+    await _fetchAllAndDerive();
     _safeNotify();
   }
 
@@ -447,7 +567,7 @@ class RecordsProvider extends ChangeNotifier {
     }
 
     if (!_hasLoadedRecords) {
-      await _fetchRecords();
+      await _fetchAllAndDerive();
     }
 
     final existingKeys = _allRecordsCache

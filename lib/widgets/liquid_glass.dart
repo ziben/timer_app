@@ -19,42 +19,51 @@ class AmbientBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ColoredBox(color: palette.canvas),
-        Positioned(
-          top: -120,
-          left: -90,
-          child: IgnorePointer(
-            child: Container(
-              width: 340,
-              height: 340,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    palette.orbPrimary,
-                    palette.orbPrimary.withValues(alpha: 0),
-                  ],
+        Positioned.fill(
+          child: RepaintBoundary(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: palette.canvas),
+                Positioned(
+                  top: -120,
+                  left: -90,
+                  child: IgnorePointer(
+                    child: Container(
+                      width: 340,
+                      height: 340,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            palette.orbPrimary,
+                            palette.orbPrimary.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
-        ),
-        Positioned(
-          top: 220,
-          right: -110,
-          child: IgnorePointer(
-            child: Container(
-              width: 320,
-              height: 320,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    palette.orbSecondary,
-                    palette.orbSecondary.withValues(alpha: 0),
-                  ],
+                Positioned(
+                  top: 220,
+                  right: -110,
+                  child: IgnorePointer(
+                    child: Container(
+                      width: 320,
+                      height: 320,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            palette.orbSecondary,
+                            palette.orbSecondary.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
@@ -72,6 +81,7 @@ class LiquidGlassSurface extends StatelessWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(24)),
     this.tint,
     this.blurSigma = 22,
+    this.useBlur = true,
     this.semanticLabel,
   });
 
@@ -80,6 +90,7 @@ class LiquidGlassSurface extends StatelessWidget {
   final BorderRadius borderRadius;
   final Color? tint;
   final double blurSigma;
+  final bool useBlur;
   final String? semanticLabel;
 
   @override
@@ -88,6 +99,7 @@ class LiquidGlassSurface extends StatelessWidget {
     final effectiveTint = tint ?? palette.glassTint;
     final mediaQuery = MediaQuery.maybeOf(context);
     final reduceTransparency = mediaQuery?.highContrast ?? false;
+    final skipBlur = !useBlur || reduceTransparency;
     final fill =
         effectiveTint.withValues(alpha: reduceTransparency ? 0.98 : 0.72);
     final highlight = palette.glassHighlight.withValues(
@@ -131,7 +143,7 @@ class LiquidGlassSurface extends StatelessWidget {
       label: semanticLabel,
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: reduceTransparency
+        child: skipBlur
             ? layered
             : BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
@@ -150,6 +162,7 @@ class GlassIconButton extends StatelessWidget {
     this.tooltip,
     this.tint,
     this.foregroundColor,
+    this.useBlur = false,
   });
 
   final IconData icon;
@@ -157,6 +170,7 @@ class GlassIconButton extends StatelessWidget {
   final String? tooltip;
   final Color? tint;
   final Color? foregroundColor;
+  final bool useBlur;
 
   @override
   Widget build(BuildContext context) {
@@ -166,6 +180,7 @@ class GlassIconButton extends StatelessWidget {
     return LiquidGlassSurface(
       borderRadius: BorderRadius.circular(18),
       tint: tint ?? palette.glassTint,
+      useBlur: useBlur,
       semanticLabel: tooltip,
       child: IconButton(
         onPressed: onPressed,

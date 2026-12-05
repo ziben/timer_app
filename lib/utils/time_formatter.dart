@@ -1,7 +1,16 @@
-import 'package:intl/intl.dart';
-import '../constants/app_constants.dart';
-
 class TimeFormatter {
+  static const _weekdays = [
+    '星期一',
+    '星期二',
+    '星期三',
+    '星期四',
+    '星期五',
+    '星期六',
+    '星期日',
+  ];
+
+  static String _two(int value) => value < 10 ? '0$value' : '$value';
+
   static String formatDuration(int seconds) {
     final hours = seconds ~/ 3600;
     final minutes = (seconds % 3600) ~/ 60;
@@ -40,44 +49,69 @@ class TimeFormatter {
   }
 
   static String formatTime(DateTime dateTime) {
-    return DateFormat(AppConstants.displayTimeFormat).format(dateTime);
+    return '${_two(dateTime.hour)}:${_two(dateTime.minute)}';
   }
 
   static String formatDateTime(DateTime dateTime) {
-    return DateFormat(AppConstants.timeFormat).format(dateTime);
+    return '${_two(dateTime.hour)}:${_two(dateTime.minute)}:${_two(dateTime.second)}';
   }
 
   static String formatDate(DateTime dateTime) {
-    return DateFormat(AppConstants.dateFormat).format(dateTime);
+    final year = dateTime.year.toString().padLeft(4, '0');
+    return '$year-${_two(dateTime.month)}-${_two(dateTime.day)}';
+  }
+
+  static String formatHeaderDate(DateTime dateTime) {
+    return '${dateTime.month}月${dateTime.day}日 ${_weekdays[dateTime.weekday - 1]}';
+  }
+
+  static DateTime? _parseFastDate(String dateStr) {
+    if (dateStr.length == 10 &&
+        dateStr.codeUnitAt(4) == 45 &&
+        dateStr.codeUnitAt(7) == 45) {
+      final year = int.tryParse(dateStr.substring(0, 4));
+      final month = int.tryParse(dateStr.substring(5, 7));
+      final day = int.tryParse(dateStr.substring(8, 10));
+      if (year != null && month != null && day != null) {
+        return DateTime(year, month, day);
+      }
+    }
+    return DateTime.tryParse(dateStr);
+  }
+
+  static int? _cachedDayStamp;
+  static String _cachedTodayStr = '';
+  static String _cachedYesterdayStr = '';
+
+  static void _ensureDayCache() {
+    final now = DateTime.now();
+    final stamp = now.year * 10000 + now.month * 100 + now.day;
+    if (_cachedDayStamp == stamp) return;
+    _cachedDayStamp = stamp;
+    final today = DateTime(now.year, now.month, now.day);
+    _cachedTodayStr = formatDate(today);
+    _cachedYesterdayStr = formatDate(today.subtract(const Duration(days: 1)));
   }
 
   static String formatDisplayDate(String dateStr) {
-    try {
-      final date = DateTime.parse(dateStr);
-      final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-      final yesterday = today.subtract(const Duration(days: 1));
-      final recordDate = DateTime(date.year, date.month, date.day);
-
-      if (recordDate == today) {
-        return '今天 (${DateFormat('MM-dd').format(date)})';
-      } else if (recordDate == yesterday) {
-        return '昨天 (${DateFormat('MM-dd').format(date)})';
-      } else {
-        return DateFormat(AppConstants.fullDateFormat, 'zh_CN').format(date);
-      }
-    } catch (e) {
-      return dateStr;
+    _ensureDayCache();
+    if (dateStr == _cachedTodayStr && dateStr.length == 10) {
+      return '今天 (${dateStr.substring(5)})';
     }
+    if (dateStr == _cachedYesterdayStr && dateStr.length == 10) {
+      return '昨天 (${dateStr.substring(5)})';
+    }
+
+    final date = _parseFastDate(dateStr);
+    if (date == null) return dateStr;
+
+    return '${date.year}年${_two(date.month)}月${_two(date.day)}日 ${_weekdays[date.weekday - 1]}';
   }
 
   static String formatDisplayDateSimple(String dateStr) {
-    try {
-      final date = DateTime.parse(dateStr);
-      return DateFormat(AppConstants.displayDateFormat, 'zh_CN').format(date);
-    } catch (e) {
-      return dateStr;
-    }
+    final date = _parseFastDate(dateStr);
+    if (date == null) return dateStr;
+    return '${_two(date.month)}月${_two(date.day)}日 ${_weekdays[date.weekday - 1]}';
   }
 
   static String formatTimerDisplay(int elapsedMilliseconds) {
@@ -86,8 +120,6 @@ class TimeFormatter {
     final minutes = (totalSeconds % 3600) ~/ 60;
     final seconds = totalSeconds % 60;
 
-    return '${hours.toString().padLeft(2, '0')}:'
-        '${minutes.toString().padLeft(2, '0')}:'
-        '${seconds.toString().padLeft(2, '0')}';
+    return '${_two(hours)}:${_two(minutes)}:${_two(seconds)}';
   }
 }

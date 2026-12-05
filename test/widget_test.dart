@@ -16,6 +16,7 @@ import 'package:timer_app/providers/theme_provider.dart';
 import 'package:timer_app/providers/timer_provider.dart';
 import 'package:timer_app/screens/records_screen.dart';
 import 'package:timer_app/screens/statistics_screen.dart';
+import 'package:timer_app/screens/timer_screen.dart';
 import 'package:timer_app/services/database_service.dart';
 import 'package:timer_app/theme/app_theme.dart';
 import 'package:timer_app/utils/time_formatter.dart';
@@ -76,8 +77,10 @@ void main() {
 
   testWidgets('Countdown completes and saves a record', (tester) async {
     var alertCount = 0;
+    var now = DateTime(2026, 12, 5, 10, 0, 0);
     final timerProvider = TimerProvider(
       playCountdownAlert: () async => alertCount++,
+      clock: () => now,
     );
 
     timerProvider.setCountdownMode(true);
@@ -87,6 +90,8 @@ void main() {
     final saved = await tester.runAsync(() async {
       final completed = timerProvider.countdownCompleted.first;
       timerProvider.startTimer();
+      now = now.add(const Duration(seconds: 2));
+      timerProvider.syncWithClock();
       return completed.timeout(const Duration(seconds: 5));
     });
 
@@ -140,12 +145,14 @@ void main() {
     'Countdown completion guards against concurrent syncWithClock calls',
     () async {
       var alertCount = 0;
+      var now = DateTime(2026, 12, 5, 10, 0, 0);
       late TimerProvider timerProvider;
       timerProvider = TimerProvider(
         playCountdownAlert: () async {
           alertCount++;
           timerProvider.syncWithClock();
         },
+        clock: () => now,
       );
 
       timerProvider.setCountdownMode(true);
@@ -155,9 +162,10 @@ void main() {
       final sub = timerProvider.countdownCompleted.listen(events.add);
 
       timerProvider.startTimer();
-      await Future<void>.delayed(const Duration(milliseconds: 1150));
+      now = now.add(const Duration(seconds: 2));
       timerProvider.syncWithClock();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      timerProvider.syncWithClock();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
 
       await sub.cancel();
       expect(alertCount, 1);
@@ -630,6 +638,302 @@ void main() {
       expect(find.text('导入测试'), findsOneWidget);
 
       recordsProvider.dispose();
+    },
+  );
+
+  test(
+    'RecordsProvider adds manual record and persists daily goal progress',
+    () async {
+      final provider = RecordsProvider();
+      await provider.loadAll();
+      expect(provider.dailyGoalMinutes, 60);
+      expect(provider.todayGoalProgress, 0.0);
+
+      final now = DateTime.now();
+      final ok = await provider.addManualRecord(
+        startTime: now.subtract(const Duration(minutes: 30)),
+        durationSeconds: 1800,
+        tags: ['补录', '  '],
+      );
+      expect(ok, true);
+      expect(provider.todayTotalDuration, 1800);
+      expect(provider.todayGoalProgress, 0.5);
+      expect(provider.isTodayGoalReached, false);
+
+      provider.setDailyGoalMinutes(30);
+      expect(provider.todayGoalProgress, 1.0);
+      expect(provider.isTodayGoalReached, true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider.dispose();
+
+      final provider2 = RecordsProvider();
+      await provider2.loadGoalPreference();
+      expect(provider2.dailyGoalMinutes, 30);
+
+      provider2.setDailyGoalMinutes(0);
+      expect(provider2.todayGoalProgress, 0.0);
+      expect(provider2.isTodayGoalReached, false);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider2.dispose();
+    },
+  );
+
+  test(
+    'TimerProvider pomodoro cycle transitions focus -> break -> focus without saving break',
+    () async {
+      var alertCount = 0;
+      var now = DateTime(2026, 12, 5, 10, 0, 0);
+      final provider = TimerProvider(
+        playCountdownAlert: () async => alertCount++,
+        clock: () => now,
+      );
+      final phases = <String>[];
+      final sub = provider.phaseNotifications.listen(phases.add);
+
+      provider.setPomodoroEnabled(true);
+      expect(provider.isCountdown, true);
+      provider.setCountdownDuration(1);
+      provider.setBreakDurationSeconds(1);
+      provider.setTags(['番茄测试']);
+
+      provider.startTimer();
+      now = now.add(const Duration(seconds: 2));
+      provider.syncWithClock();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(provider.isBreakPhase, true);
+      expect(provider.completedPomodoroCycles, 1);
+      expect(provider.isRunning, true);
+      expect(provider.tags, ['番茄测试']);
+      expect((await DatabaseService.instance.getAllRecords()).length, 1);
+
+      now = now.add(const Duration(seconds: 2));
+      provider.syncWithClock();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(provider.isBreakPhase, false);
+      expect(provider.isRunning, true);
+      expect((await DatabaseService.instance.getAllRecords()).length, 1);
+      expect(phases.length, 2);
+      expect(alertCount, 2);
+
+      // 测试非自动衔接下的跳过休息
+      provider.resetTimer();
+      provider.setAutoStartNextPhase(false);
+      provider.setCountdownDuration(1);
+      provider.setBreakDurationSeconds(5);
+      provider.startTimer();
+      now = now.add(const Duration(seconds: 2));
+      provider.syncWithClock();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(provider.isBreakPhase, true);
+      expect(provider.isRunning, false);
+
+      provider.skipBreak();
+      expect(provider.isBreakPhase, false);
+      expect(provider.isRunning, false);
+      expect(provider.countdownDurationSeconds, 1);
+
+      await sub.cancel();
+      provider.resetTimer();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider.dispose();
+    },
+  );
+
+  test(
+    'TimerProvider persists pomodoro settings and restores break session',
+    () async {
+      var now = DateTime(2026, 12, 5, 10, 0, 0);
+      final provider1 = TimerProvider(
+        playCountdownAlert: () async {},
+        clock: () => now,
+      );
+      provider1.setPomodoroEnabled(true);
+      provider1.setBreakDurationMinutes(10);
+      provider1.setCountdownDuration(1);
+      provider1.startTimer();
+
+      now = now.add(const Duration(seconds: 2));
+      provider1.syncWithClock();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(provider1.isBreakPhase, true);
+      expect(provider1.completedPomodoroCycles, 1);
+      provider1.dispose();
+
+      final provider2 = TimerProvider(
+        playCountdownAlert: () async {},
+        clock: () => now,
+      );
+      await provider2.loadPreferences();
+      expect(provider2.pomodoroEnabled, true);
+      expect(provider2.breakDurationMinutes, 10);
+      expect(provider2.isBreakPhase, true);
+      expect(provider2.completedPomodoroCycles, 1);
+      expect(provider2.isRunning, true);
+
+      provider2.resetTimer();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider2.dispose();
+    },
+  );
+
+  testWidgets(
+    'RecordsScreen manual entry sheet and TimerScreen daily goal / pomodoro UI work',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final recordsProvider = RecordsProvider();
+      await tester.runAsync(() => recordsProvider.loadAll());
+      final themeProvider = ThemeProvider();
+      final timerProvider = TimerProvider();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+            ChangeNotifierProvider<RecordsProvider>.value(
+              value: recordsProvider,
+            ),
+            ChangeNotifierProvider<TimerProvider>.value(value: timerProvider),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const TimerScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('今日目标'), findsOneWidget);
+      await tester.tap(find.text('倒计时'));
+      await tester.pumpAndSettle();
+      expect(find.text('番茄循环'), findsOneWidget);
+
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(find.text('自动衔接下一轮'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<RecordsProvider>.value(
+              value: recordsProvider,
+            ),
+            ChangeNotifierProvider<TimerProvider>.value(value: timerProvider),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const RecordsScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('手动补录记录'));
+      await tester.pumpAndSettle();
+      expect(find.text('补录记录'), findsOneWidget);
+
+      await tester.tap(find.text('15 分钟'));
+      await tester.pump();
+      await tester.tap(find.text('阅读'));
+      await tester.pump();
+
+      final synced = Completer<void>();
+      void onRecordsChanged() {
+        if (recordsProvider.records.isNotEmpty && !synced.isCompleted) {
+          synced.complete();
+        }
+      }
+      recordsProvider.addListener(onRecordsChanged);
+
+      await tester.tap(find.text('保存'));
+      await tester.pump();
+      for (var i = 0; i < 40 && !synced.isCompleted; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
+      recordsProvider.removeListener(onRecordsChanged);
+      expect(synced.isCompleted, true);
+      await tester.pumpAndSettle();
+
+      expect(find.text('15m 0s'), findsOneWidget);
+      expect(find.text('阅读'), findsAtLeastNWidgets(1));
+
+      timerProvider.dispose();
+      recordsProvider.dispose();
+      themeProvider.dispose();
+    },
+  );
+
+  test(
+    'Performance: batch 1000 records derivation, O(1) getters, and stopwatch 1Hz throttling',
+    () async {
+      final base = DateTime.now();
+      const tagPool = ['学习', '工作', '阅读', '运动', '拉伸'];
+      final batch = List.generate(1000, (index) {
+        final day = base.subtract(Duration(days: index % 30));
+        return TimerRecord(
+          startTime: day.subtract(const Duration(minutes: 25)),
+          endTime: day,
+          duration: 1500,
+          tags: [tagPool[index % tagPool.length]],
+          date: TimeFormatter.formatDate(day),
+        );
+      });
+      await DatabaseService.instance.insertRecordsBatch(batch);
+
+      final recordsProvider = RecordsProvider();
+      final swRecords = Stopwatch()..start();
+      await recordsProvider.loadAll();
+      final tagsRef = recordsProvider.tagStats;
+      final weekRef = recordsProvider.last7DaysStats;
+      final entriesRef = recordsProvider.dailyStatsEntries;
+      final filterRef = recordsProvider.availableFilterTags;
+      for (var i = 0; i < 1000; i++) {
+        expect(identical(recordsProvider.tagStats, tagsRef), true);
+        expect(identical(recordsProvider.last7DaysStats, weekRef), true);
+        expect(identical(recordsProvider.dailyStatsEntries, entriesRef), true);
+        expect(identical(recordsProvider.availableFilterTags, filterRef), true);
+      }
+      swRecords.stop();
+      expect(recordsProvider.records.length, 1000);
+      expect(swRecords.elapsedMilliseconds, lessThan(2000));
+      recordsProvider.dispose();
+
+      // 验证正计时 1Hz 节流通知
+      var clockNow = DateTime(2026, 12, 5, 11, 0, 0);
+      final timerProvider = TimerProvider(clock: () => clockNow);
+      timerProvider.startTimer();
+
+      var notifyCount = 0;
+      timerProvider.addListener(() => notifyCount++);
+
+      for (final ms in [100, 300, 700, 950]) {
+        clockNow = DateTime(2026, 12, 5, 11, 0, 0, ms);
+        timerProvider.syncWithClock();
+      }
+      expect(notifyCount, 0);
+
+      clockNow = DateTime(2026, 12, 5, 11, 0, 1);
+      timerProvider.syncWithClock();
+      expect(notifyCount, 1);
+      timerProvider.dispose();
+
+      // 验证 TimeFormatter 10,000 次零分配格式化性能
+      final swFmt = Stopwatch()..start();
+      for (var i = 0; i < 10000; i++) {
+        TimeFormatter.formatDate(base);
+        TimeFormatter.formatDateTime(base);
+        TimeFormatter.formatDisplayDate('2026-12-05');
+      }
+      swFmt.stop();
+      expect(swFmt.elapsedMilliseconds, lessThan(1000));
     },
   );
 }

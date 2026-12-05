@@ -1,9 +1,9 @@
 import 'dart:async';
+import 'dart:ui' show PathMetric;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../models/timer_record.dart';
@@ -25,6 +25,7 @@ class _TimerScreenState extends State<TimerScreen>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final TextEditingController _tagController = TextEditingController();
   StreamSubscription<bool>? _countdownSubscription;
+  StreamSubscription<String>? _phaseSubscription;
   late final AnimationController _pulseController;
   TimerProvider? _timerProvider;
 
@@ -45,6 +46,8 @@ class _TimerScreenState extends State<TimerScreen>
     _timerProvider!.addListener(_checkRestoredSession);
     _countdownSubscription = _timerProvider!.countdownCompleted
         .listen(_handleCountdownCompleted);
+    _phaseSubscription = _timerProvider!.phaseNotifications
+        .listen(_handlePhaseNotification);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkRestoredSession();
     });
@@ -55,6 +58,7 @@ class _TimerScreenState extends State<TimerScreen>
     WidgetsBinding.instance.removeObserver(this);
     _timerProvider?.removeListener(_checkRestoredSession);
     _countdownSubscription?.cancel();
+    _phaseSubscription?.cancel();
     _pulseController.dispose();
     _tagController.dispose();
     super.dispose();
@@ -89,6 +93,9 @@ class _TimerScreenState extends State<TimerScreen>
 
   Future<void> _handleCountdownCompleted(bool saved) async {
     if (!mounted) return;
+    if (saved && (_timerProvider?.pomodoroEnabled ?? false)) {
+      return;
+    }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -96,6 +103,19 @@ class _TimerScreenState extends State<TimerScreen>
           behavior: SnackBarBehavior.floating,
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 104),
           content: Text(saved ? '倒计时结束，记录已保存' : '倒计时结束，记录保存失败'),
+        ),
+      );
+  }
+
+  void _handlePhaseNotification(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 104),
+          content: Text(message),
         ),
       );
   }
@@ -164,6 +184,16 @@ class _TimerScreenState extends State<TimerScreen>
     }
   }
 
+  Future<void> _showDailyGoalSheet(RecordsProvider recordsProvider) async {
+    HapticFeedback.selectionClick();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _DailyGoalSheet(recordsProvider: recordsProvider),
+    );
+  }
+
   void _syncPulseAnimation(bool isRunning, bool reduceMotion) {
     if (isRunning && !reduceMotion) {
       if (!_pulseController.isAnimating) {
@@ -212,6 +242,7 @@ class _TimerScreenState extends State<TimerScreen>
               },
             ),
           ),
+          SliverToBoxAdapter(child: _buildDailyGoalCard()),
           SliverToBoxAdapter(child: _buildRecordsHeader()),
           _buildRecordsList(),
           const SliverPadding(
@@ -224,10 +255,7 @@ class _TimerScreenState extends State<TimerScreen>
 
   Widget _buildTopBar() {
     final palette = context.palette;
-    final dateLabel = DateFormat(
-      'M月d日 EEEE',
-      'zh_CN',
-    ).format(DateTime.now());
+    final dateLabel = TimeFormatter.formatHeaderDate(DateTime.now());
 
     return SafeArea(
       bottom: false,
@@ -318,15 +346,26 @@ class _TimerScreenState extends State<TimerScreen>
     final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
       child: Column(
         children: [
-          Selector<TimerProvider,
-              ({bool locked, bool isCountdown, int durationSeconds})>(
+          Selector<
+              TimerProvider,
+              ({
+                bool locked,
+                bool isCountdown,
+                int durationSeconds,
+                bool pomodoroEnabled,
+                int breakDurationSeconds,
+                bool autoStartNextPhase,
+              })>(
             selector: (_, p) => (
-              locked: p.isRunning || p.startTime != null,
+              locked: p.isRunning || p.startTime != null || p.isBreakPhase,
               isCountdown: p.isCountdown,
               durationSeconds: p.countdownDurationSeconds,
+              pomodoroEnabled: p.pomodoroEnabled,
+              breakDurationSeconds: p.breakDurationSeconds,
+              autoStartNextPhase: p.autoStartNextPhase,
             ),
             builder: (context, state, _) {
               final duration = reduceMotion
@@ -351,26 +390,31 @@ class _TimerScreenState extends State<TimerScreen>
               );
             },
           ),
-          Selector<TimerProvider, ({bool isCountdown, double progress})>(
-            selector: (_, p) => (
-              isCountdown: p.isCountdown,
-              progress: p.countdownProgress,
-            ),
-            builder: (context, progressState, child) {
-              return CustomPaint(
-                foregroundPainter: progressState.isCountdown
-                    ? _RoundedBorderProgressPainter(
-                        progress: progressState.progress,
-                        color: palette.accent,
-                        trackColor: palette.line,
-                        radius: 30,
-                        strokeWidth: 3,
-                      )
-                    : null,
-                child: child,
-              );
-            },
-            child: Container(
+          RepaintBoundary(
+            child: Selector<TimerProvider,
+                ({bool isCountdown, double progress, bool isBreakPhase})>(
+              selector: (_, p) => (
+                isCountdown: p.isCountdown,
+                progress: p.countdownProgress,
+                isBreakPhase: p.isBreakPhase,
+              ),
+              builder: (context, progressState, child) {
+                return CustomPaint(
+                  foregroundPainter: progressState.isCountdown
+                      ? _RoundedBorderProgressPainter(
+                          progress: progressState.progress,
+                          color: progressState.isBreakPhase
+                              ? palette.warm
+                              : palette.accent,
+                          trackColor: palette.line,
+                          radius: 30,
+                          strokeWidth: 3,
+                        )
+                      : null,
+                  child: child,
+                );
+              },
+              child: Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(22, 28, 22, 22),
               decoration: BoxDecoration(
@@ -409,23 +453,51 @@ class _TimerScreenState extends State<TimerScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Selector<TimerProvider, ({bool isRunning, bool hasStarted})>(
+                  Selector<
+                      TimerProvider,
+                      ({
+                        bool isRunning,
+                        bool hasStarted,
+                        bool isBreakPhase,
+                        bool pomodoroEnabled,
+                        int cycles,
+                      })>(
                     selector: (_, p) => (
                       isRunning: p.isRunning,
                       hasStarted: p.startTime != null,
+                      isBreakPhase: p.isBreakPhase,
+                      pomodoroEnabled: p.pomodoroEnabled,
+                      cycles: p.completedPomodoroCycles,
                     ),
                     builder: (_, state, __) {
                       _syncPulseAnimation(state.isRunning, reduceMotion);
-                      final status = state.isRunning
-                          ? '正在专注'
-                          : state.hasStarted
-                              ? '已暂停'
-                              : '准备开始';
-                      final statusColor = state.isRunning
-                          ? palette.success
-                          : state.hasStarted
-                              ? palette.warm
-                              : palette.muted;
+                      final String status;
+                      final Color statusColor;
+                      if (state.isBreakPhase) {
+                        status = state.isRunning
+                            ? '短休息'
+                            : state.hasStarted
+                                ? '休息已暂停'
+                                : '准备休息';
+                        statusColor = state.isRunning
+                            ? palette.accent
+                            : state.hasStarted
+                                ? palette.warm
+                                : palette.muted;
+                      } else {
+                        status = state.isRunning
+                            ? (state.pomodoroEnabled
+                                ? '专注 · 第 ${state.cycles + 1} 轮'
+                                : '正在专注')
+                            : state.hasStarted
+                                ? '已暂停'
+                                : '准备开始';
+                        statusColor = state.isRunning
+                            ? palette.success
+                            : state.hasStarted
+                                ? palette.warm
+                                : palette.muted;
+                      }
 
                       return Container(
                         padding: const EdgeInsets.symmetric(
@@ -469,12 +541,21 @@ class _TimerScreenState extends State<TimerScreen>
                     },
                   ),
                   const SizedBox(height: 24),
-                  Selector<TimerProvider,
-                      ({bool isRunning, bool hasStarted, bool hasElapsed})>(
+                  Selector<
+                      TimerProvider,
+                      ({
+                        bool isRunning,
+                        bool hasStarted,
+                        bool hasElapsed,
+                        bool isBreakPhase,
+                        bool pomodoroEnabled,
+                      })>(
                     selector: (_, p) => (
                       isRunning: p.isRunning,
                       hasStarted: p.startTime != null,
                       hasElapsed: p.elapsedSeconds > 0,
+                      isBreakPhase: p.isBreakPhase,
+                      pomodoroEnabled: p.pomodoroEnabled,
                     ),
                     builder: (context, _, __) =>
                         _buildControlButtons(context.read<TimerProvider>()),
@@ -482,6 +563,7 @@ class _TimerScreenState extends State<TimerScreen>
                 ],
               ),
             ),
+          ),
           ),
           const SizedBox(height: 18),
           Selector<TimerProvider,
@@ -500,8 +582,11 @@ class _TimerScreenState extends State<TimerScreen>
 
   Widget _buildTimerModeControls(TimerProvider timerProvider) {
     final palette = context.palette;
-    final locked = timerProvider.isRunning || timerProvider.startTime != null;
+    final locked = timerProvider.isRunning ||
+        timerProvider.startTime != null ||
+        timerProvider.isBreakPhase;
     final durations = <int>[1, 2, 5, 25];
+    final breakDurations = <int>[3, 5, 10, 15];
 
     return Container(
       width: double.infinity,
@@ -590,6 +675,79 @@ class _TimerScreenState extends State<TimerScreen>
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
             ),
+            const SizedBox(height: 10),
+            Divider(height: 1, color: palette.line),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Text(
+                  '番茄循环',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                if (timerProvider.pomodoroEnabled) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.accentSoft,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      '休息 ${timerProvider.breakDurationMinutes} 分钟',
+                      style: TextStyle(
+                        color: palette.accentStrong,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+                const Spacer(),
+                Switch.adaptive(
+                  value: timerProvider.pomodoroEnabled,
+                  onChanged: locked
+                      ? null
+                      : (enabled) {
+                          HapticFeedback.selectionClick();
+                          timerProvider.setPomodoroEnabled(enabled);
+                        },
+                ),
+              ],
+            ),
+            if (timerProvider.pomodoroEnabled) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final minutes in breakDurations)
+                    ChoiceChip(
+                      label: Text('休 $minutes 分'),
+                      selected: timerProvider.breakDurationMinutes == minutes,
+                      onSelected: locked
+                          ? null
+                          : (_) {
+                              HapticFeedback.selectionClick();
+                              timerProvider.setBreakDurationMinutes(minutes);
+                            },
+                    ),
+                  FilterChip(
+                    label: const Text('自动衔接下一轮'),
+                    selected: timerProvider.autoStartNextPhase,
+                    onSelected: locked
+                        ? null
+                        : (checked) {
+                            HapticFeedback.selectionClick();
+                            timerProvider.setAutoStartNextPhase(checked);
+                          },
+                  ),
+                ],
+              ),
+            ],
           ],
         ],
       ),
@@ -673,6 +831,7 @@ class _TimerScreenState extends State<TimerScreen>
 
   Widget _buildControlButtons(TimerProvider timerProvider) {
     final palette = context.palette;
+    final isBreak = timerProvider.isBreakPhase;
     final startAction = timerProvider.isRunning
         ? () {
             HapticFeedback.selectionClick();
@@ -690,11 +849,51 @@ class _TimerScreenState extends State<TimerScreen>
     final startLabel = timerProvider.isRunning
         ? '暂停'
         : timerProvider.startTime == null
-            ? '开始计时'
-            : '继续计时';
+            ? (isBreak ? '开始休息' : '开始计时')
+            : (isBreak ? '继续休息' : '继续计时');
     final startIcon = timerProvider.isRunning
         ? Icons.pause_rounded
         : Icons.play_arrow_rounded;
+
+    if (isBreak) {
+      return Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          GlassActionButton(
+            label: startLabel,
+            icon: startIcon,
+            onPressed: startAction,
+            tint:
+                timerProvider.isRunning ? palette.warmSoft : palette.accentSoft,
+            foregroundColor:
+                timerProvider.isRunning ? palette.ink : palette.accentStrong,
+            isPrimary: true,
+          ),
+          GlassActionButton(
+            label: '跳过休息',
+            icon: Icons.skip_next_rounded,
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              timerProvider.skipBreak();
+            },
+            tint: palette.accentSoft,
+            foregroundColor: palette.accentStrong,
+          ),
+          GlassIconButton(
+            icon: Icons.restart_alt_rounded,
+            tooltip: '结束循环',
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              timerProvider.resetTimer();
+              _tagController.clear();
+            },
+            tint: palette.surface,
+          ),
+        ],
+      );
+    }
 
     return Wrap(
       alignment: WrapAlignment.center,
@@ -861,6 +1060,114 @@ class _TimerScreenState extends State<TimerScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDailyGoalCard() {
+    final palette = context.palette;
+
+    return Consumer<RecordsProvider>(
+      builder: (context, recordsProvider, _) {
+        final goalMinutes = recordsProvider.dailyGoalMinutes;
+        final todayTotal = recordsProvider.todayTotalDuration;
+        final progress = recordsProvider.todayGoalProgress;
+        final reached = recordsProvider.isTodayGoalReached;
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+          child: InkWell(
+            onTap: () => _showDailyGoalSheet(recordsProvider),
+            borderRadius: BorderRadius.circular(20),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              decoration: BoxDecoration(
+                color: palette.surface,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: reached
+                      ? palette.success.withValues(alpha: 0.45)
+                      : palette.line,
+                ),
+              ),
+              child: goalMinutes <= 0
+                  ? Row(
+                      children: [
+                        Icon(
+                          Icons.flag_outlined,
+                          size: 18,
+                          color: palette.muted,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '设定每日专注目标',
+                            style: TextStyle(
+                              color: palette.ink,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: palette.muted,
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              '今日目标',
+                              style: TextStyle(
+                                color: palette.ink,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            if (reached) ...[
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.check_circle_rounded,
+                                size: 17,
+                                color: palette.success,
+                              ),
+                            ],
+                            const Spacer(),
+                            Text(
+                              '${TimeFormatter.formatDurationCompactChinese(todayTotal)} / $goalMinutes分钟 · ${(progress * 100).round()}%',
+                              style: TextStyle(
+                                color: reached
+                                    ? palette.success
+                                    : palette.accentStrong,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                            value: progress,
+                            minHeight: 7,
+                            backgroundColor: palette.surfaceMuted,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              reached ? palette.success : palette.accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1063,6 +1370,148 @@ class _TimerScreenState extends State<TimerScreen>
   }
 }
 
+class _DailyGoalSheet extends StatefulWidget {
+  const _DailyGoalSheet({required this.recordsProvider});
+
+  final RecordsProvider recordsProvider;
+
+  @override
+  State<_DailyGoalSheet> createState() => _DailyGoalSheetState();
+}
+
+class _DailyGoalSheetState extends State<_DailyGoalSheet> {
+  late final TextEditingController _controller;
+  late int _selectedMinutes;
+  String? _errorText;
+
+  static const _presetMinutes = <int>[30, 60, 90, 120, 180];
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedMinutes = widget.recordsProvider.dailyGoalMinutes;
+    _controller = TextEditingController(
+      text: _selectedMinutes > 0 ? '$_selectedMinutes' : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final parsed = int.tryParse(_controller.text.trim());
+    if (parsed == null || parsed <= 0) {
+      setState(() => _errorText = '请输入大于 0 的分钟数');
+      return;
+    }
+    HapticFeedback.selectionClick();
+    widget.recordsProvider.setDailyGoalMinutes(parsed);
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: LiquidGlassSurface(
+            borderRadius: BorderRadius.circular(30),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            semanticLabel: '每日专注目标',
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '每日专注目标',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          widget.recordsProvider.setDailyGoalMinutes(0);
+                          Navigator.of(context).pop();
+                        },
+                        child: const Text('暂不设定'),
+                      ),
+                      TextButton(
+                        onPressed: _save,
+                        child: const Text('保存'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _presetMinutes.map((minutes) {
+                      return ChoiceChip(
+                        label: Text('$minutes 分钟'),
+                        selected: _selectedMinutes == minutes,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _selectedMinutes = minutes;
+                            _controller.text = '$minutes';
+                            _errorText = null;
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _controller,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _save(),
+                    onChanged: (value) {
+                      final parsed = int.tryParse(value.trim());
+                      setState(() {
+                        _selectedMinutes = parsed ?? 0;
+                        _errorText = null;
+                      });
+                    },
+                    decoration: const InputDecoration(
+                      hintText: '自定义目标分钟数（例如 45）',
+                      suffixText: '分钟',
+                      isDense: true,
+                    ),
+                  ),
+                  if (_errorText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _errorText!,
+                      style: TextStyle(
+                        color: palette.danger,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _RoundedBorderProgressPainter extends CustomPainter {
   const _RoundedBorderProgressPainter({
     required this.progress,
@@ -1078,9 +1527,20 @@ class _RoundedBorderProgressPainter extends CustomPainter {
   final double radius;
   final double strokeWidth;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (progress <= 0) return;
+  static Size? _cachedSize;
+  static double? _cachedRadius;
+  static double? _cachedStrokeWidth;
+  static Path? _cachedPath;
+  static PathMetric? _cachedMetric;
+
+  static void _ensurePathCache(Size size, double radius, double strokeWidth) {
+    if (_cachedSize == size &&
+        _cachedRadius == radius &&
+        _cachedStrokeWidth == strokeWidth &&
+        _cachedPath != null &&
+        _cachedMetric != null) {
+      return;
+    }
 
     final half = strokeWidth / 2;
     final rect = Rect.fromLTWH(
@@ -1105,24 +1565,39 @@ class _RoundedBorderProgressPainter extends CustomPainter {
       ..quadraticBezierTo(rect.left, rect.top, rect.left + r, rect.top)
       ..lineTo(midX, rect.top);
 
+    final iterator = path.computeMetrics().iterator;
+    _cachedSize = size;
+    _cachedRadius = radius;
+    _cachedStrokeWidth = strokeWidth;
+    _cachedPath = path;
+    _cachedMetric = iterator.moveNext() ? iterator.current : null;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0) return;
+
+    _ensurePathCache(size, radius, strokeWidth);
+    final path = _cachedPath;
+    final metric = _cachedMetric;
+    if (path == null) return;
+
     final trackPaint = Paint()
       ..color = trackColor.withValues(alpha: 0.45)
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth;
     canvas.drawPath(path, trackPaint);
 
+    if (metric == null) return;
     final progressPaint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
 
-    final metrics = path.computeMetrics();
-    for (final metric in metrics) {
-      final length = metric.length * progress.clamp(0.0, 1.0);
-      if (length > 0) {
-        canvas.drawPath(metric.extractPath(0, length), progressPaint);
-      }
+    final length = metric.length * progress.clamp(0.0, 1.0);
+    if (length > 0) {
+      canvas.drawPath(metric.extractPath(0, length), progressPaint);
     }
   }
 

@@ -131,10 +131,17 @@ class StatisticsScreen extends StatelessWidget {
                     totalDuration,
                     dailyStats.length,
                     streakDays,
+                    recordsProvider.dailyGoalMinutes,
+                    recordsProvider.todayGoalProgress,
+                    recordsProvider.isTodayGoalReached,
                   ),
                 ),
                 SliverToBoxAdapter(
-                  child: _buildWeeklyTrendCard(context, last7Days),
+                  child: _buildWeeklyTrendCard(
+                    context,
+                    last7Days,
+                    recordsProvider.dailyGoalSeconds,
+                  ),
                 ),
                 if (tagStats.isNotEmpty)
                   SliverToBoxAdapter(
@@ -144,9 +151,9 @@ class StatisticsScreen extends StatelessWidget {
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
                   sliver: SliverList.builder(
-                    itemCount: dailyStats.length,
+                    itemCount: recordsProvider.dailyStatsEntries.length,
                     itemBuilder: (context, index) {
-                      final entry = dailyStats.entries.elementAt(index);
+                      final entry = recordsProvider.dailyStatsEntries[index];
                       return _buildDailyRow(context, entry.key, entry.value);
                     },
                   ),
@@ -218,6 +225,9 @@ class StatisticsScreen extends StatelessWidget {
     int totalDuration,
     int dayCount,
     int streakDays,
+    int dailyGoalMinutes,
+    double todayGoalProgress,
+    bool isTodayGoalReached,
   ) {
     final palette = context.palette;
 
@@ -297,6 +307,32 @@ class StatisticsScreen extends StatelessWidget {
                             ),
                           ),
                         ),
+                      if (dailyGoalMinutes > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isTodayGoalReached
+                                ? palette.success.withValues(alpha: 0.22)
+                                : Colors.white.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            '今日目标 ${(todayGoalProgress * 100).round()}%',
+                            style: TextStyle(
+                              color: isTodayGoalReached
+                                  ? palette.success
+                                  : palette.overviewFg,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ],
@@ -321,6 +357,7 @@ class StatisticsScreen extends StatelessWidget {
   Widget _buildWeeklyTrendCard(
     BuildContext context,
     List<DailyStatPoint> points,
+    int dailyGoalSeconds,
   ) {
     final palette = context.palette;
     final maxSeconds = points.fold<int>(
@@ -369,28 +406,44 @@ class StatisticsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 18),
             SizedBox(
-              height: 112,
+              height: 120,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: List.generate(points.length, (index) {
                   final point = points[index];
                   final isToday = index == points.length - 1;
+                  final goalReached = dailyGoalSeconds > 0 &&
+                      point.durationSeconds >= dailyGoalSeconds;
                   final ratio = maxSeconds > 0
                       ? point.durationSeconds / maxSeconds
                       : 0.0;
                   final barHeight = point.durationSeconds > 0
-                      ? (12 + ratio * 72).clamp(12.0, 84.0)
+                      ? (12 + ratio * 70).clamp(12.0, 82.0)
                       : 4.0;
                   final barColor = point.durationSeconds == 0
                       ? palette.surfaceMuted
-                      : isToday
-                          ? palette.accent
-                          : palette.accent.withValues(alpha: 0.45);
+                      : goalReached
+                          ? palette.success
+                          : isToday
+                              ? palette.accent
+                              : palette.accent.withValues(alpha: 0.45);
 
                   return Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
+                        if (goalReached)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Container(
+                              width: 5,
+                              height: 5,
+                              decoration: BoxDecoration(
+                                color: palette.success,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ),
                         Tooltip(
                           message:
                               '${point.date} · ${TimeFormatter.formatDurationCompactChinese(point.durationSeconds)}',
