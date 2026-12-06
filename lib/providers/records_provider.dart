@@ -105,6 +105,7 @@ class RecordsProvider extends ChangeNotifier {
       _dailyGoalMinutes > 0 && _todayTotalDuration >= dailyGoalSeconds;
 
   List<TimerRecord> get records => _records;
+  int get totalRecordsCount => _allRecordsCache.length;
   Map<String, List<TimerRecord>> get groupedRecords => _groupedRecords;
   List<String> get sortedGroupDates => _sortedGroupDates;
   bool get isLoadingRecords => _isLoadingRecords;

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../widgets/liquid_glass.dart';
+import 'about_screen.dart';
 import 'records_screen.dart';
 import 'statistics_screen.dart';
 import 'timer_screen.dart';
@@ -20,6 +21,7 @@ class _HomeScreenState extends State<HomeScreen> {
     TimerScreen(),
     StatisticsScreen(),
     RecordsScreen(),
+    AboutScreen(),
   ];
 
   @override
@@ -62,6 +64,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: Icon(Icons.receipt_long_outlined),
                   selectedIcon: Icon(Icons.receipt_long),
                   label: '记录',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.info_outline_rounded),
+                  selectedIcon: Icon(Icons.info_rounded),
+                  label: '关于',
                 ),
               ],
             ),

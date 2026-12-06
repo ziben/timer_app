@@ -15,24 +15,35 @@ enum PomodoroPhase { focus, shortBreak }
 /// - 启动、暂停、继续、停止计时（按可见秒/进度阶跃降频通知）
 /// - 番茄钟自动循环（专注 ↔ 短休息）与跳过休息
 /// - 记录与自定义标签管理（零分配不可变列表缓存）
-/// - 偏好设置、常亮状态、异常中断会话恢复与后台通知预约
+/// - 偏好设置、常亮状态、通知栏/小米灵动岛实时同步、闹钟播放及 10 秒自动停止
 class TimerProvider extends ChangeNotifier {
   TimerProvider({
     Future<void> Function()? playCountdownAlert,
+    Future<void> Function()? stopCountdownAlert,
     VoidCallback? onRecordSaved,
     Future<void> Function(bool enabled)? onKeepScreenOnChanged,
     Future<void> Function(DateTime triggerAt)? onScheduleNotification,
     Future<void> Function()? onCancelNotification,
+    Future<void> Function(OngoingTimerNotificationState state)?
+        onUpdateOngoingNotification,
+    Future<void> Function()? onCancelOngoingNotification,
     DateTime Function()? clock,
-  })  : _playCountdownAlert =
-            playCountdownAlert ?? AlertService.playCountdownFinished,
+    Duration alarmAutoStopDuration = const Duration(seconds: 10),
+  })  : _customPlayCountdownAlert = playCountdownAlert,
+        _stopCountdownAlert =
+            stopCountdownAlert ?? AlertService.stopCountdownAlarm,
         _onRecordSaved = onRecordSaved,
         _onKeepScreenOnChanged =
             onKeepScreenOnChanged ?? AlertService.setKeepScreenOn,
         _customScheduleNotification = onScheduleNotification,
         _onCancelNotification =
             onCancelNotification ?? AlertService.cancelCountdownNotification,
-        _now = clock ?? DateTime.now {
+        _onUpdateOngoingNotification = onUpdateOngoingNotification ??
+            AlertService.updateOngoingNotification,
+        _onCancelOngoingNotification = onCancelOngoingNotification ??
+            AlertService.cancelOngoingNotification,
+        _now = clock ?? DateTime.now,
+        _alarmAutoStopDuration = alarmAutoStopDuration {
     _unmodifiableAllAvailableTags = List.unmodifiable(_presetTags);
   }
 
@@ -43,6 +54,11 @@ class TimerProvider extends ChangeNotifier {
   static const _prefPomodoroEnabled = 'timer_pomodoro_enabled';
   static const _prefBreakDurationMinutes = 'timer_pomodoro_break_minutes';
   static const _prefAutoStartNextPhase = 'timer_pomodoro_auto_start';
+  static const _prefNotificationEnabled = 'timer_notification_enabled';
+  static const _prefXiaomiIslandEnabled = 'timer_xiaomi_island_enabled';
+  static const _prefAlarmSoundUri = 'timer_alarm_sound_uri';
+  static const _prefAlarmSoundName = 'timer_alarm_sound_name';
+  static const _defaultAlarmSoundName = '系统默认闹钟';
 
   static const _prefSessionActive = 'timer_session_active';
   static const _prefSessionStartMs = 'timer_session_start_ms';
@@ -56,15 +72,22 @@ class TimerProvider extends ChangeNotifier {
   static const _prefSessionPomodoroCycles = 'timer_session_pomodoro_cycles';
   static const _prefSessionFocusDurationMs = 'timer_session_focus_duration_ms';
 
-  final Future<void> Function() _playCountdownAlert;
+  final Future<void> Function()? _customPlayCountdownAlert;
+  final Future<void> Function() _stopCountdownAlert;
   VoidCallback? _onRecordSaved;
   final Future<void> Function(bool enabled) _onKeepScreenOnChanged;
   final Future<void> Function(DateTime triggerAt)? _customScheduleNotification;
   final Future<void> Function() _onCancelNotification;
+  final Future<void> Function(OngoingTimerNotificationState state)
+      _onUpdateOngoingNotification;
+  final Future<void> Function() _onCancelOngoingNotification;
   final DateTime Function() _now;
+  final Duration _alarmAutoStopDuration;
 
   bool _disposed = false;
   Timer? _timer;
+  Timer? _alarmAutoStopTimer;
+  Timer? _alarmTickTimer;
   DateTime? _startTime;
   DateTime? _resumeTime;
   int _accumulatedMilliseconds = 0;
@@ -82,6 +105,13 @@ class TimerProvider extends ChangeNotifier {
   bool _autoStartNextPhase = true;
   PomodoroPhase _pomodoroPhase = PomodoroPhase.focus;
   int _completedPomodoroCycles = 0;
+
+  bool _notificationEnabled = true;
+  bool _xiaomiIslandEnabled = true;
+  String? _alarmSoundUri;
+  String _alarmSoundName = _defaultAlarmSoundName;
+  bool _isAlarmRinging = false;
+  int _alarmRemainingSeconds = 0;
 
   int _lastNotifiedSecond = -1;
   int _lastNotifiedProgressStep = -1;
@@ -117,6 +147,12 @@ class TimerProvider extends ChangeNotifier {
   PomodoroPhase get pomodoroPhase => _pomodoroPhase;
   bool get isBreakPhase => _pomodoroPhase == PomodoroPhase.shortBreak;
   int get completedPomodoroCycles => _completedPomodoroCycles;
+  bool get notificationEnabled => _notificationEnabled;
+  bool get xiaomiIslandEnabled => _xiaomiIslandEnabled;
+  String? get alarmSoundUri => _alarmSoundUri;
+  String get alarmSoundName => _alarmSoundName;
+  bool get isAlarmRinging => _isAlarmRinging;
+  int get alarmRemainingSeconds => _alarmRemainingSeconds;
   Stream<bool> get countdownCompleted => _countdownCompleted.stream;
   Stream<String> get phaseNotifications => _phaseNotifications.stream;
   int get countdownDurationSeconds => _countdownDurationMilliseconds ~/ 1000;
@@ -222,6 +258,7 @@ class TimerProvider extends ChangeNotifier {
     _errorMessage = null;
     if (_startTime != null) {
       _persistSession();
+      _syncOngoingNotification();
     }
     _safeNotify();
   }
@@ -245,6 +282,7 @@ class TimerProvider extends ChangeNotifier {
     _errorMessage = null;
     if (_startTime != null) {
       _persistSession();
+      _syncOngoingNotification();
     }
     _safeNotify();
   }
@@ -313,6 +351,226 @@ class TimerProvider extends ChangeNotifier {
     );
   }
 
+  /// 开启或关闭系统通知栏接入。
+  void setNotificationEnabled(bool enabled) {
+    if (_notificationEnabled == enabled) return;
+    _notificationEnabled = enabled;
+    _safeNotify();
+    _enqueuePrefWrite(
+      (prefs) => prefs.setBool(_prefNotificationEnabled, enabled),
+    );
+    if (enabled) {
+      _syncOngoingNotification();
+      if (_isRunning) {
+        _scheduleCountdownReminderIfNeeded();
+      }
+    } else {
+      unawaited(_onCancelOngoingNotification());
+      unawaited(_onCancelNotification());
+    }
+  }
+
+  /// 开启或关闭小米澎湃 OS 灵动岛/超级岛适配。
+  void setXiaomiIslandEnabled(bool enabled) {
+    if (_xiaomiIslandEnabled == enabled) return;
+    _xiaomiIslandEnabled = enabled;
+    _safeNotify();
+    _enqueuePrefWrite(
+      (prefs) => prefs.setBool(_prefXiaomiIslandEnabled, enabled),
+    );
+    if (_notificationEnabled && _startTime != null) {
+      _syncOngoingNotification();
+    }
+    if (_notificationEnabled && _isRunning && _isCountdown) {
+      _scheduleCountdownReminderIfNeeded();
+    }
+  }
+
+  /// 设置结束闹钟音频。
+  void setAlarmSound({
+    required String? uri,
+    required String name,
+  }) {
+    final trimmedName = name.trim();
+    final effectiveName =
+        trimmedName.isEmpty ? _defaultAlarmSoundName : trimmedName;
+    _alarmSoundUri = uri;
+    _alarmSoundName = effectiveName;
+    _safeNotify();
+    _enqueuePrefWrite((prefs) async {
+      if (uri != null && uri.isNotEmpty) {
+        await prefs.setString(_prefAlarmSoundUri, uri);
+      } else {
+        await prefs.remove(_prefAlarmSoundUri);
+      }
+      await prefs.setString(_prefAlarmSoundName, effectiveName);
+    });
+    if (_notificationEnabled && _isRunning && _isCountdown) {
+      _scheduleCountdownReminderIfNeeded();
+    }
+  }
+
+  /// 恢复系统默认闹钟铃声。
+  void resetAlarmSound() {
+    setAlarmSound(uri: null, name: _defaultAlarmSoundName);
+  }
+
+  /// 试听当前所选闹钟铃声（响铃中再次调用可停止，默认 10 秒自动停止）。
+  Future<void> previewAlarmSound() async {
+    if (_isAlarmRinging) {
+      await stopAlarm();
+      return;
+    }
+    _startAlarmRinging(
+      title: '闹钟试听',
+      body: _alarmSoundName,
+      showNotification: false,
+    );
+  }
+
+  /// 立即停止当前响铃的闹钟。
+  Future<void> stopAlarm() async {
+    _cancelAlarmTimers();
+    final changed = _isAlarmRinging || _alarmRemainingSeconds != 0;
+    _isAlarmRinging = false;
+    _alarmRemainingSeconds = 0;
+    if (changed) {
+      _safeNotify();
+    }
+    await _stopCountdownAlert();
+  }
+
+  /// 响应原生层回传的响铃状态变化（例如后台自动 10 秒停止或状态同步）。
+  void handleNativeAlarmStateChanged(bool isRinging, int remainingSeconds) {
+    if (_disposed) return;
+    if (!isRinging) {
+      _cancelAlarmTimers();
+      if (_isAlarmRinging || _alarmRemainingSeconds != 0) {
+        _isAlarmRinging = false;
+        _alarmRemainingSeconds = 0;
+        _safeNotify();
+      }
+      return;
+    }
+
+    final safeRemaining =
+        remainingSeconds > 0 ? remainingSeconds : _alarmAutoStopDuration.inSeconds;
+    final wasRinging = _isAlarmRinging;
+    _isAlarmRinging = true;
+    _alarmRemainingSeconds = safeRemaining;
+    if (!wasRinging) {
+      _restartAlarmCountdownTimers(Duration(seconds: safeRemaining));
+    }
+    _safeNotify();
+  }
+
+  /// 从原生层同步当前闹钟是否仍在响铃（如从后台恢复前台时）。
+  Future<void> syncAlarmStateFromNative() async {
+    if (_disposed || _customPlayCountdownAlert != null) return;
+    final wasRingingBeforeQuery = _isAlarmRinging;
+    final state = await AlertService.getAlarmState();
+    if (_disposed) return;
+    if (state.isRinging) {
+      handleNativeAlarmStateChanged(true, state.remainingSeconds);
+    } else if (wasRingingBeforeQuery && _isAlarmRinging) {
+      _cancelAlarmTimers();
+      _isAlarmRinging = false;
+      _alarmRemainingSeconds = 0;
+      _safeNotify();
+    }
+  }
+
+  /// 处理通知栏快捷操作（暂停 / 继续 / 停止 / 跳过休息 / 停止闹钟）。
+  void handleNativeNotificationAction(String action) {
+    if (_disposed) return;
+    switch (action) {
+      case 'pause':
+        pauseTimer();
+        break;
+      case 'resume':
+        resumeTimer();
+        break;
+      case 'stop':
+        unawaited(stopTimer());
+        break;
+      case 'skip_break':
+        skipBreak();
+        break;
+      case 'stop_alarm':
+        unawaited(stopAlarm());
+        break;
+    }
+  }
+
+  void _cancelAlarmTimers() {
+    _alarmAutoStopTimer?.cancel();
+    _alarmAutoStopTimer = null;
+    _alarmTickTimer?.cancel();
+    _alarmTickTimer = null;
+  }
+
+  void _restartAlarmCountdownTimers(Duration duration) {
+    _cancelAlarmTimers();
+    if (duration <= Duration.zero) {
+      unawaited(stopAlarm());
+      return;
+    }
+
+    _alarmAutoStopTimer = Timer(duration, () {
+      if (!_disposed) {
+        unawaited(stopAlarm());
+      }
+    });
+
+    if (duration.inSeconds > 1) {
+      _alarmTickTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (_disposed || !_isAlarmRinging) {
+          timer.cancel();
+          return;
+        }
+        if (_alarmRemainingSeconds > 1) {
+          _alarmRemainingSeconds--;
+          _safeNotify();
+        } else {
+          timer.cancel();
+        }
+      });
+    }
+  }
+
+  void _startAlarmRinging({
+    required String title,
+    required String body,
+    bool showNotification = false,
+  }) {
+    if (_disposed) return;
+    final duration = _alarmAutoStopDuration;
+    final initialSeconds = duration.inSeconds > 0
+        ? duration.inSeconds
+        : (duration.inMilliseconds > 0 ? 1 : 0);
+
+    _isAlarmRinging = true;
+    _alarmRemainingSeconds = initialSeconds;
+    _restartAlarmCountdownTimers(duration);
+    _safeNotify();
+
+    final customAlert = _customPlayCountdownAlert;
+    if (customAlert != null) {
+      unawaited(customAlert());
+    } else {
+      unawaited(
+        AlertService.playCountdownAlarm(
+          soundUri: _alarmSoundUri,
+          durationSeconds: initialSeconds,
+          title: title,
+          body: body,
+          showNotification: showNotification && _notificationEnabled,
+          xiaomiIslandEnabled: _xiaomiIslandEnabled,
+        ),
+      );
+    }
+  }
+
   /// 绑定记录保存成功回调（用于跨页同步刷新）。
   void setOnRecordSaved(VoidCallback? callback) {
     _onRecordSaved = callback;
@@ -330,6 +588,10 @@ class TimerProvider extends ChangeNotifier {
       final savedPomodoro = prefs.getBool(_prefPomodoroEnabled);
       final savedBreakMinutes = prefs.getInt(_prefBreakDurationMinutes);
       final savedAutoStart = prefs.getBool(_prefAutoStartNextPhase);
+      final savedNotificationEnabled = prefs.getBool(_prefNotificationEnabled);
+      final savedXiaomiIslandEnabled = prefs.getBool(_prefXiaomiIslandEnabled);
+      final savedAlarmSoundUri = prefs.getString(_prefAlarmSoundUri);
+      final savedAlarmSoundName = prefs.getString(_prefAlarmSoundName);
       var changed = false;
 
       if (savedCustomTags != null) {
@@ -357,6 +619,30 @@ class TimerProvider extends ChangeNotifier {
 
       if (savedAutoStart != null && savedAutoStart != _autoStartNextPhase) {
         _autoStartNextPhase = savedAutoStart;
+        changed = true;
+      }
+
+      if (savedNotificationEnabled != null &&
+          savedNotificationEnabled != _notificationEnabled) {
+        _notificationEnabled = savedNotificationEnabled;
+        changed = true;
+      }
+
+      if (savedXiaomiIslandEnabled != null &&
+          savedXiaomiIslandEnabled != _xiaomiIslandEnabled) {
+        _xiaomiIslandEnabled = savedXiaomiIslandEnabled;
+        changed = true;
+      }
+
+      if (savedAlarmSoundUri != _alarmSoundUri) {
+        _alarmSoundUri = savedAlarmSoundUri;
+        changed = true;
+      }
+
+      if (savedAlarmSoundName != null &&
+          savedAlarmSoundName.isNotEmpty &&
+          savedAlarmSoundName != _alarmSoundName) {
+        _alarmSoundName = savedAlarmSoundName;
         changed = true;
       }
 
@@ -425,12 +711,14 @@ class TimerProvider extends ChangeNotifier {
             }
             _syncThrottleSnapshot();
             _startPeriodicTimer();
+            _syncOngoingNotification();
             _scheduleCountdownReminderIfNeeded();
           } else {
             _isRunning = false;
             _resumeTime = null;
             _elapsedMilliseconds = _accumulatedMilliseconds;
             _syncThrottleSnapshot();
+            _syncOngoingNotification();
           }
         }
       }
@@ -500,8 +788,70 @@ class TimerProvider extends ChangeNotifier {
     });
   }
 
+  void _syncOngoingNotification() {
+    if (_disposed) return;
+    if (!_notificationEnabled || _startTime == null) {
+      unawaited(_onCancelOngoingNotification());
+      return;
+    }
+
+    final nowMs = _now().millisecondsSinceEpoch;
+    final int baseTimeMillis;
+    if (_isRunning) {
+      if (_isCountdown) {
+        final remainingMs =
+            (_countdownDurationMilliseconds - _elapsedMilliseconds)
+                .clamp(0, _countdownDurationMilliseconds);
+        baseTimeMillis = nowMs + remainingMs;
+      } else {
+        baseTimeMillis = nowMs - _elapsedMilliseconds;
+      }
+    } else {
+      baseTimeMillis = nowMs;
+    }
+
+    final String title;
+    if (isBreakPhase) {
+      title = _isRunning ? '短休息进行中' : '休息已暂停';
+    } else if (_isCountdown) {
+      title = _isRunning
+          ? (_pomodoroEnabled ? '专注 · 第 ${_completedPomodoroCycles + 1} 轮' : '倒计时专注中')
+          : '倒计时已暂停';
+    } else {
+      title = _isRunning ? '正计时进行中' : '正计时已暂停';
+    }
+
+    final String subtitle;
+    if (_tags.isNotEmpty) {
+      subtitle = _tags.join(' · ');
+    } else if (!_isRunning) {
+      subtitle = '';
+    } else if (isBreakPhase) {
+      subtitle = '放松片刻，准备下一轮';
+    } else {
+      subtitle = '点击返回查看详情';
+    }
+
+    unawaited(
+      _onUpdateOngoingNotification(
+        OngoingTimerNotificationState(
+          title: title,
+          subtitle: subtitle,
+          isRunning: _isRunning,
+          isCountdown: _isCountdown,
+          isBreakPhase: isBreakPhase,
+          baseTimeMillis: baseTimeMillis,
+          totalDurationMillis:
+              _isCountdown ? _countdownDurationMilliseconds : 0,
+          pausedDisplayText: formattedTime,
+          xiaomiIslandEnabled: _xiaomiIslandEnabled,
+        ),
+      ),
+    );
+  }
+
   void _scheduleCountdownReminderIfNeeded() {
-    if (!_isCountdown) return;
+    if (!_notificationEnabled || !_isCountdown) return;
     final remainingMs =
         (_countdownDurationMilliseconds - _elapsedMilliseconds)
             .clamp(0, _countdownDurationMilliseconds);
@@ -518,10 +868,22 @@ class TimerProvider extends ChangeNotifier {
           triggerAt,
           title: '休息结束',
           body: '准备开始下一轮专注',
+          soundUri: _alarmSoundUri,
+          xiaomiIslandEnabled: _xiaomiIslandEnabled,
+          notificationEnabled: _notificationEnabled,
+          alarmDurationSeconds: _alarmAutoStopDuration.inSeconds,
         ),
       );
     } else {
-      unawaited(AlertService.scheduleCountdownNotification(triggerAt));
+      unawaited(
+        AlertService.scheduleCountdownNotification(
+          triggerAt,
+          soundUri: _alarmSoundUri,
+          xiaomiIslandEnabled: _xiaomiIslandEnabled,
+          notificationEnabled: _notificationEnabled,
+          alarmDurationSeconds: _alarmAutoStopDuration.inSeconds,
+        ),
+      );
     }
   }
 
@@ -576,6 +938,7 @@ class TimerProvider extends ChangeNotifier {
     _syncThrottleSnapshot();
     _startPeriodicTimer();
     _persistSession();
+    _syncOngoingNotification();
     _scheduleCountdownReminderIfNeeded();
     _safeNotify();
   }
@@ -596,6 +959,7 @@ class TimerProvider extends ChangeNotifier {
 
     _resetThrottleSnapshot();
     _persistSession();
+    _syncOngoingNotification();
     unawaited(_onCancelNotification());
     _safeNotify();
   }
@@ -610,6 +974,7 @@ class TimerProvider extends ChangeNotifier {
     _syncThrottleSnapshot();
     _startPeriodicTimer();
     _persistSession();
+    _syncOngoingNotification();
     _scheduleCountdownReminderIfNeeded();
     _safeNotify();
   }
@@ -638,6 +1003,7 @@ class TimerProvider extends ChangeNotifier {
       startTimer();
     } else {
       _clearSession();
+      _syncOngoingNotification();
       _safeNotify();
     }
   }
@@ -680,9 +1046,14 @@ class TimerProvider extends ChangeNotifier {
 
     try {
       unawaited(_onCancelNotification());
-      unawaited(_playCountdownAlert());
+      unawaited(_onCancelOngoingNotification());
 
       if (_pomodoroPhase == PomodoroPhase.shortBreak) {
+        _startAlarmRinging(
+          title: '休息结束',
+          body: '准备开始下一轮专注',
+          showNotification: true,
+        );
         _pomodoroPhase = PomodoroPhase.focus;
         _countdownDurationMilliseconds = _focusDurationMilliseconds;
         _startTime = null;
@@ -710,6 +1081,13 @@ class TimerProvider extends ChangeNotifier {
       final preservedTags = List<String>.from(_tags);
       final shouldCycle = _pomodoroEnabled;
       final saved = await stopTimer();
+      _startAlarmRinging(
+        title: '倒计时结束',
+        body: shouldCycle
+            ? '第 ${_completedPomodoroCycles + 1} 轮专注已完成'
+            : '本次专注已完成',
+        showNotification: true,
+      );
       if (!_countdownCompleted.isClosed) {
         _countdownCompleted.add(saved);
       }
@@ -830,6 +1208,7 @@ class TimerProvider extends ChangeNotifier {
     _resetThrottleSnapshot();
     _clearSession();
     unawaited(_onCancelNotification());
+    unawaited(_onCancelOngoingNotification());
     _safeNotify();
   }
 
@@ -848,6 +1227,7 @@ class TimerProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _cancelAlarmTimers();
     _countdownCompleted.close();
     _phaseNotifications.close();
     super.dispose();

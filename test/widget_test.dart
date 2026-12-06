@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
@@ -14,9 +15,11 @@ import 'package:timer_app/models/timer_record.dart';
 import 'package:timer_app/providers/records_provider.dart';
 import 'package:timer_app/providers/theme_provider.dart';
 import 'package:timer_app/providers/timer_provider.dart';
+import 'package:timer_app/screens/about_screen.dart';
 import 'package:timer_app/screens/records_screen.dart';
 import 'package:timer_app/screens/statistics_screen.dart';
 import 'package:timer_app/screens/timer_screen.dart';
+import 'package:timer_app/services/alert_service.dart';
 import 'package:timer_app/services/database_service.dart';
 import 'package:timer_app/theme/app_theme.dart';
 import 'package:timer_app/utils/time_formatter.dart';
@@ -934,6 +937,344 @@ void main() {
       }
       swFmt.stop();
       expect(swFmt.elapsedMilliseconds, lessThan(1000));
+    },
+  );
+
+  testWidgets(
+    'About tab in MyApp displays info, copies version, opens licenses, and tracks local data',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedText = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final now = DateTime.now();
+      final today = DateFormat('yyyy-MM-dd').format(now);
+      await tester.runAsync(() async {
+        await DatabaseService.instance.database;
+        await DatabaseService.instance.insertRecord(
+          TimerRecord(
+            startTime: now.subtract(const Duration(minutes: 5)),
+            endTime: now,
+            duration: 300,
+            tags: ['关于测试'],
+            date: today,
+          ),
+        );
+      });
+
+      await tester.pumpWidget(const MyApp());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('关于'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('计时助手'), findsOneWidget);
+      expect(find.text('v1.2.0'), findsOneWidget);
+      expect(find.text('双模式计时'), findsOneWidget);
+      expect(find.text('仅保存在本机'), findsOneWidget);
+      expect(find.text('开源许可'), findsOneWidget);
+      expect(find.text('1 条 · 1 天'), findsOneWidget);
+
+      await tester.tap(find.text('版本'));
+      await tester.pumpAndSettle();
+      expect(copiedText, '计时助手 v1.2.0 (20261205)');
+      expect(find.text('已复制版本信息'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('开源许可'));
+      await tester.tap(find.text('开源许可'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LicensePage), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'AboutScreen renders cleanly in dark mode on narrow 360x780 viewport',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final recordsProvider = RecordsProvider();
+      await tester.runAsync(() => recordsProvider.loadAll());
+      final themeProvider = ThemeProvider()..setThemeMode(ThemeMode.dark);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+            ChangeNotifierProvider<RecordsProvider>.value(
+              value: recordsProvider,
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            darkTheme: buildDarkAppTheme(),
+            themeMode: themeProvider.themeMode,
+            home: const AboutScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('计时助手'), findsOneWidget);
+      expect(find.text('暂无记录'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      recordsProvider.dispose();
+      themeProvider.dispose();
+    },
+  );
+
+  test(
+    'TimerProvider alarm rings on countdown completion, stops manually, and auto-stops after duration',
+    () async {
+      var now = DateTime(2026, 12, 6, 10, 0, 0);
+      var playCount = 0;
+      var stopCount = 0;
+      final provider = TimerProvider(
+        playCountdownAlert: () async => playCount++,
+        stopCountdownAlert: () async => stopCount++,
+        clock: () => now,
+        alarmAutoStopDuration: const Duration(milliseconds: 60),
+      );
+
+      provider.setCountdownMode(true);
+      provider.setCountdownDuration(1);
+      provider.startTimer();
+
+      now = now.add(const Duration(seconds: 2));
+      provider.syncWithClock();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(playCount, 1);
+      expect(provider.isAlarmRinging, true);
+
+      // 手动点击停止
+      await provider.stopAlarm();
+      expect(provider.isAlarmRinging, false);
+      expect(provider.alarmRemainingSeconds, 0);
+      expect(stopCount, 1);
+
+      // 再次触发试听，验证到时后自动停止
+      await provider.previewAlarmSound();
+      expect(playCount, 2);
+      expect(provider.isAlarmRinging, true);
+
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(provider.isAlarmRinging, false);
+      expect(stopCount, 2);
+
+      provider.dispose();
+    },
+  );
+
+  test(
+    'TimerProvider persists notification, Xiaomi island, and custom alarm sound preferences',
+    () async {
+      final provider1 = TimerProvider();
+      provider1.setNotificationEnabled(false);
+      provider1.setXiaomiIslandEnabled(false);
+      provider1.setAlarmSound(
+        uri: 'content://media/external/audio/media/42',
+        name: '清晨铃声.mp3',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      provider1.dispose();
+
+      final provider2 = TimerProvider();
+      await provider2.loadPreferences();
+      expect(provider2.notificationEnabled, false);
+      expect(provider2.xiaomiIslandEnabled, false);
+      expect(provider2.alarmSoundUri, 'content://media/external/audio/media/42');
+      expect(provider2.alarmSoundName, '清晨铃声.mp3');
+
+      provider2.resetAlarmSound();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(provider2.alarmSoundUri, isNull);
+      expect(provider2.alarmSoundName, '系统默认闹钟');
+      provider2.dispose();
+    },
+  );
+
+  test(
+    'TimerProvider syncs ongoing notification lifecycle and handles native notification actions',
+    () async {
+      final updates = <OngoingTimerNotificationState>[];
+      var cancelOngoingCount = 0;
+      var stopAlarmCount = 0;
+
+      final provider = TimerProvider(
+        onUpdateOngoingNotification: (state) async => updates.add(state),
+        onCancelOngoingNotification: () async => cancelOngoingCount++,
+        stopCountdownAlert: () async => stopAlarmCount++,
+        alarmAutoStopDuration: const Duration(seconds: 10),
+      );
+
+      provider.setTags(['专注编码']);
+      provider.startTimer();
+      expect(updates.length, 1);
+      expect(updates.last.isRunning, true);
+      expect(updates.last.subtitle, '专注编码');
+      expect(updates.last.xiaomiIslandEnabled, true);
+
+      provider.handleNativeNotificationAction('pause');
+      expect(provider.isRunning, false);
+      expect(updates.length, 2);
+      expect(updates.last.isRunning, false);
+
+      provider.handleNativeNotificationAction('resume');
+      expect(provider.isRunning, true);
+      expect(updates.length, 3);
+      expect(updates.last.isRunning, true);
+
+      await provider.previewAlarmSound();
+      expect(provider.isAlarmRinging, true);
+      provider.handleNativeNotificationAction('stop_alarm');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(provider.isAlarmRinging, false);
+      expect(stopAlarmCount, 1);
+
+      provider.resetTimer();
+      expect(cancelOngoingCount, greaterThanOrEqualTo(1));
+      provider.dispose();
+    },
+  );
+
+  testWidgets(
+    'TimerScreen opens alert settings sheet and toggles notification / Xiaomi island',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final recordsProvider = RecordsProvider();
+      await tester.runAsync(() => recordsProvider.loadAll());
+      final themeProvider = ThemeProvider();
+      final timerProvider = TimerProvider();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+            ChangeNotifierProvider<RecordsProvider>.value(
+              value: recordsProvider,
+            ),
+            ChangeNotifierProvider<TimerProvider>.value(value: timerProvider),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const TimerScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('提醒与通知'), findsOneWidget);
+      await tester.tap(find.text('提醒与通知'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('系统通知栏'), findsOneWidget);
+      expect(find.text('小米灵动岛'), findsOneWidget);
+      expect(find.text('10 秒自动停止'), findsOneWidget);
+      expect(find.text('系统默认闹钟'), findsAtLeastNWidgets(1));
+      expect(find.text('系统铃声'), findsOneWidget);
+      expect(find.text('本地音乐'), findsOneWidget);
+
+      final switches = find.byType(Switch);
+      expect(switches, findsNWidgets(2));
+      await tester.tap(switches.at(1));
+      await tester.pumpAndSettle();
+      expect(timerProvider.xiaomiIslandEnabled, false);
+
+      await tester.tap(switches.at(0));
+      await tester.pumpAndSettle();
+      expect(timerProvider.notificationEnabled, false);
+
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+
+      timerProvider.dispose();
+      recordsProvider.dispose();
+      themeProvider.dispose();
+    },
+  );
+
+  testWidgets(
+    'TimerScreen displays alarm ringing banner on countdown end and hides it when stopped',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      var now = DateTime(2026, 12, 6, 10, 0, 0);
+      final recordsProvider = RecordsProvider();
+      await tester.runAsync(() => recordsProvider.loadAll());
+      final themeProvider = ThemeProvider();
+      final timerProvider = TimerProvider(
+        playCountdownAlert: () async {},
+        stopCountdownAlert: () async {},
+        clock: () => now,
+      );
+
+      timerProvider.setCountdownMode(true);
+      timerProvider.setCountdownDuration(1);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+            ChangeNotifierProvider<RecordsProvider>.value(
+              value: recordsProvider,
+            ),
+            ChangeNotifierProvider<TimerProvider>.value(value: timerProvider),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const TimerScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.runAsync(() async {
+        final completed = timerProvider.countdownCompleted.first;
+        timerProvider.startTimer();
+        now = now.add(const Duration(seconds: 2));
+        timerProvider.syncWithClock();
+        await completed.timeout(const Duration(seconds: 5));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.text('闹钟响铃中'), findsOneWidget);
+      expect(find.text('10s 后自动停止'), findsOneWidget);
+      expect(find.text('停止'), findsOneWidget);
+
+      await tester.tap(find.text('停止'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('闹钟响铃中'), findsNothing);
+      expect(timerProvider.isAlarmRinging, false);
+
+      timerProvider.dispose();
+      recordsProvider.dispose();
+      themeProvider.dispose();
     },
   );
 }

@@ -10,6 +10,7 @@ import '../models/timer_record.dart';
 import '../providers/records_provider.dart';
 import '../providers/theme_provider.dart';
 import '../providers/timer_provider.dart';
+import '../services/alert_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/time_formatter.dart';
 import '../widgets/liquid_glass.dart';
@@ -48,14 +49,31 @@ class _TimerScreenState extends State<TimerScreen>
         .listen(_handleCountdownCompleted);
     _phaseSubscription = _timerProvider!.phaseNotifications
         .listen(_handlePhaseNotification);
+    AlertService.setNativeEventHandlers(
+      onNotificationAction: (action) {
+        if (mounted) {
+          _timerProvider?.handleNativeNotificationAction(action);
+        }
+      },
+      onAlarmStateChanged: (isRinging, remainingSeconds) {
+        if (mounted) {
+          _timerProvider?.handleNativeAlarmStateChanged(
+            isRinging,
+            remainingSeconds,
+          );
+        }
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkRestoredSession();
+      _timerProvider?.syncAlarmStateFromNative();
     });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    AlertService.setNativeEventHandlers();
     _timerProvider?.removeListener(_checkRestoredSession);
     _countdownSubscription?.cancel();
     _phaseSubscription?.cancel();
@@ -87,7 +105,9 @@ class _TimerScreenState extends State<TimerScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
-      context.read<TimerProvider>().syncWithClock();
+      final provider = context.read<TimerProvider>();
+      provider.syncWithClock();
+      unawaited(provider.syncAlarmStateFromNative());
     }
   }
 
@@ -191,6 +211,16 @@ class _TimerScreenState extends State<TimerScreen>
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _DailyGoalSheet(recordsProvider: recordsProvider),
+    );
+  }
+
+  Future<void> _showAlertSettingsSheet(TimerProvider timerProvider) async {
+    HapticFeedback.selectionClick();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _AlertSettingsSheet(timerProvider: timerProvider),
     );
   }
 
@@ -390,6 +420,7 @@ class _TimerScreenState extends State<TimerScreen>
               );
             },
           ),
+          _buildAlarmRingingBanner(reduceMotion),
           RepaintBoundary(
             child: Selector<TimerProvider,
                 ({bool isCountdown, double progress, bool isBreakPhase})>(
@@ -749,8 +780,154 @@ class _TimerScreenState extends State<TimerScreen>
               ),
             ],
           ],
+          const SizedBox(height: 10),
+          Divider(height: 1, color: palette.line),
+          const SizedBox(height: 4),
+          Selector<TimerProvider, ({bool enabled, String soundName})>(
+            selector: (_, p) => (
+              enabled: p.notificationEnabled,
+              soundName: p.alarmSoundName,
+            ),
+            builder: (context, alertInfo, _) {
+              return InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: locked
+                    ? null
+                    : () => _showAlertSettingsSheet(timerProvider),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        alertInfo.enabled
+                            ? Icons.notifications_active_outlined
+                            : Icons.notifications_off_outlined,
+                        size: 18,
+                        color: alertInfo.enabled
+                            ? palette.accentStrong
+                            : palette.muted,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '提醒与通知',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          alertInfo.soundName,
+                          textAlign: TextAlign.end,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: palette.muted,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAlarmRingingBanner(bool reduceMotion) {
+    final palette = context.palette;
+
+    return Selector<TimerProvider, ({bool isRinging, int remaining})>(
+      selector: (_, p) => (
+        isRinging: p.isAlarmRinging,
+        remaining: p.alarmRemainingSeconds,
+      ),
+      builder: (context, alarmState, _) {
+        final duration =
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 220);
+        return AnimatedSize(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !alarmState.isRinging
+              ? const SizedBox(width: double.infinity, height: 0)
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                    decoration: BoxDecoration(
+                      color: palette.dangerSoft,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: palette.danger.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.notifications_active_rounded,
+                          color: palette.danger,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '闹钟响铃中',
+                                style: TextStyle(
+                                  color: palette.ink,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${alarmState.remaining}s 后自动停止',
+                                style: TextStyle(
+                                  color: palette.danger,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            context.read<TimerProvider>().stopAlarm();
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: palette.danger,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 38),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text(
+                            '停止',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+        );
+      },
     );
   }
 
@@ -1505,6 +1682,310 @@ class _DailyGoalSheetState extends State<_DailyGoalSheet> {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AlertSettingsSheet extends StatefulWidget {
+  const _AlertSettingsSheet({required this.timerProvider});
+
+  final TimerProvider timerProvider;
+
+  @override
+  State<_AlertSettingsSheet> createState() => _AlertSettingsSheetState();
+}
+
+class _AlertSettingsSheetState extends State<_AlertSettingsSheet> {
+  IslandSupportInfo? _islandSupport;
+  String? _inlineError;
+  bool _isPicking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadIslandSupport();
+  }
+
+  Future<void> _loadIslandSupport() async {
+    final info = await AlertService.getDeviceIslandSupport();
+    if (mounted) {
+      setState(() => _islandSupport = info);
+    }
+  }
+
+  Future<void> _pickRingtone() async {
+    if (_isPicking) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isPicking = true;
+      _inlineError = null;
+    });
+    final res = await AlertService.pickSystemRingtone(
+      currentUri: widget.timerProvider.alarmSoundUri,
+    );
+    if (!mounted) return;
+    setState(() => _isPicking = false);
+    if (res.errorMessage != null) {
+      setState(() => _inlineError = res.errorMessage);
+      return;
+    }
+    if (res.sound != null) {
+      widget.timerProvider.setAlarmSound(
+        uri: res.sound!.uri,
+        name: res.sound!.name,
+      );
+    }
+  }
+
+  Future<void> _pickAudioFile() async {
+    if (_isPicking) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isPicking = true;
+      _inlineError = null;
+    });
+    final res = await AlertService.pickAudioFile();
+    if (!mounted) return;
+    setState(() => _isPicking = false);
+    if (res.errorMessage != null) {
+      setState(() => _inlineError = res.errorMessage);
+      return;
+    }
+    if (res.sound != null) {
+      widget.timerProvider.setAlarmSound(
+        uri: res.sound!.uri,
+        name: res.sound!.name,
+      );
+    }
+  }
+
+  String _islandStatusLabel(IslandSupportInfo? info) {
+    if (info == null) return '检测设备支持中';
+    if (!info.isXiaomi) return '自动降级系统通知';
+    return info.canShowFocus ? '澎湃 OS 已就绪' : '需系统焦点通知权限';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: LiquidGlassSurface(
+          borderRadius: BorderRadius.circular(30),
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          semanticLabel: '提醒与通知设置',
+          child: AnimatedBuilder(
+            animation: widget.timerProvider,
+            builder: (context, _) {
+              final provider = widget.timerProvider;
+              final hasCustomSound = provider.alarmSoundUri != null;
+
+              return SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '提醒与通知',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text('完成'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '系统通知栏',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        Switch.adaptive(
+                          value: provider.notificationEnabled,
+                          onChanged: (enabled) {
+                            HapticFeedback.selectionClick();
+                            provider.setNotificationEnabled(enabled);
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '小米灵动岛',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _islandStatusLabel(_islandSupport),
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch.adaptive(
+                          value: provider.xiaomiIslandEnabled,
+                          onChanged: provider.notificationEnabled
+                              ? (enabled) {
+                                  HapticFeedback.selectionClick();
+                                  provider.setXiaomiIslandEnabled(enabled);
+                                }
+                              : null,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Divider(height: 1, color: palette.line),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Text(
+                          '结束闹钟',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.accentSoft,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            '10 秒自动停止',
+                            style: TextStyle(
+                              color: palette.accentStrong,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.surface,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: palette.line),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.music_note_rounded,
+                            size: 20,
+                            color: palette.accentStrong,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              provider.alarmSoundName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: palette.ink,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          TextButton.icon(
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              provider.previewAlarmSound();
+                            },
+                            icon: Icon(
+                              provider.isAlarmRinging
+                                  ? Icons.stop_rounded
+                                  : Icons.play_arrow_rounded,
+                              size: 18,
+                              color: provider.isAlarmRinging
+                                  ? palette.danger
+                                  : palette.accentStrong,
+                            ),
+                            label: Text(
+                              provider.isAlarmRinging ? '停止' : '试听',
+                              style: TextStyle(
+                                color: provider.isAlarmRinging
+                                    ? palette.danger
+                                    : palette.accentStrong,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _isPicking ? null : _pickRingtone,
+                          icon: const Icon(Icons.notifications_rounded, size: 17),
+                          label: const Text('系统铃声'),
+                          style: OutlinedButton.styleFrom(
+                            shape: const StadiumBorder(),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _isPicking ? null : _pickAudioFile,
+                          icon: const Icon(Icons.audio_file_rounded, size: 17),
+                          label: const Text('本地音乐'),
+                          style: OutlinedButton.styleFrom(
+                            shape: const StadiumBorder(),
+                          ),
+                        ),
+                        if (hasCustomSound)
+                          TextButton(
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _inlineError = null);
+                              provider.resetAlarmSound();
+                            },
+                            child: const Text('恢复默认'),
+                          ),
+                      ],
+                    ),
+                    if (_inlineError != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _inlineError!,
+                        style: TextStyle(
+                          color: palette.danger,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            },
           ),
         ),
       ),
