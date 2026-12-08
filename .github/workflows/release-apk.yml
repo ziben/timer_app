@@ -1,107 +1,133 @@
 name: Build & Release Android APK
 
+# 推送到 main 后，若 pubspec.yaml 中的版本尚无对应 tag，则构建 ARM64 APK 并发布 GitHub Release。
+# 发布新版本只需提高 pubspec.yaml 与 AppConstants 中的版本号和 build 号。
 on:
-  workflow_dispatch:
-    inputs:
-      build_type:
-        description: Build type
-        required: true
-        default: release
-        type: choice
-        options:
-          - release
-          - debug
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-release-${{ github.ref }}
+  group: android-release
   cancel-in-progress: false
 
 jobs:
   android:
     runs-on: ubuntu-latest
     env:
-      BUILD_TYPE: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type || 'release' }}
-      JAVA_VERSION: '17'
-      TZ: 'Asia/Shanghai'
+      TZ: Asia/Shanghai
+      FLUTTER_VERSION: '3.47.9'
+      # 与已安装用户一致的签名证书 SHA-256，不一致则拒绝发布，避免发出无法覆盖安装的包。
+      EXPECTED_CERT_SHA256: ecc4c92bcd678b0829e7a061bbd0ece6e8fbcfcafcfa59abad6281dddf01f7db
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          FULL=$(grep -Po '(?<=^version: )\S+' pubspec.yaml | tr -d '\r')
+          NAME=${FULL%%+*}
+          BUILD=${FULL#*+}
+          if [[ "$NAME" == "$FULL" || ! "$BUILD" =~ ^[0-9]+$ ]]; then
+            echo "::error::pubspec.yaml version 必须形如 1.2.3+20261210，当前为 $FULL"
+            exit 1
+          fi
+          CONST=lib/constants/app_constants.dart
+          grep -q "appVersion = '$NAME'" "$CONST" || { echo "::error::$CONST 的 appVersion 与 pubspec ($NAME) 不一致"; exit 1; }
+          grep -q "appBuildNumber = '$BUILD'" "$CONST" || { echo "::error::$CONST 的 appBuildNumber 与 pubspec ($BUILD) 不一致"; exit 1; }
+          TAG="v$FULL"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "Tag $TAG 已存在，跳过发布。"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Restore signing keystore
+        if: steps.version.outputs.release == 'true'
+        shell: bash
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DEBUG_KEYSTORE_BASE64" ]]; then
+            echo "::error::缺少 secret DEBUG_KEYSTORE_BASE64，无法生成可覆盖安装的 APK"
+            exit 1
+          fi
+          mkdir -p ~/.android
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        if: steps.version.outputs.release == 'true'
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-          cache: 'gradle'
-         
+          java-version: '17'
+          cache: gradle
+
       - name: Set up Flutter
+        if: steps.version.outputs.release == 'true'
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
-      - name: Flutter pub get
-        run: flutter pub get
+      - name: Test
+        if: steps.version.outputs.release == 'true'
+        run: |
+          flutter pub get
+          flutter test
 
-      - name: Configure Android keystore (optional)
+      - name: Build APK
+        if: steps.version.outputs.release == 'true'
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Verify signature
+        if: steps.version.outputs.release == 'true'
+        id: apk
         shell: bash
         run: |
-          if [[ -n "${ANDROID_KEYSTORE_BASE64}" ]]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/my-release-key.jks
-            printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=my-release-key.jks\n" \
-              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > android/key.properties
-          else
-            echo "ANDROID_KEYSTORE_BASE64 is empty; skip signing setup"
-          fi
-        env:
-            ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-            ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-            ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-            ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-
-      - name: Build APK (${{ env.BUILD_TYPE }})
-        run: |
-          if [ "${BUILD_TYPE}" = "release" ]; then
-            flutter build apk --release
-          else
-            flutter build apk --debug
-          fi
-
-      - name: Rename APK to custom rule
-        id: name_apk
-        shell: bash
-        run: |
-          VERSION=$(grep -Po "(?<=^version: ).*" pubspec.yaml | cut -d'+' -f1 | tr -d '\r')
-          DATE=$(date +%Y%m%d)
-          OUT="build/app/outputs/flutter-apk"
-          SRC="${OUT}/app-${BUILD_TYPE}.apk"
-          DEST="${OUT}/TimerApp_v${VERSION}_${DATE}_${BUILD_TYPE}.apk"
+          set -euo pipefail
+          SRC=build/app/outputs/flutter-apk/app-release.apk
+          DEST="build/app/outputs/flutter-apk/TimerApp_v${{ steps.version.outputs.name }}_arm64.apk"
           mv "$SRC" "$DEST"
-          echo "apk_path=$DEST" >> $GITHUB_OUTPUT
-          echo "apk_name=$(basename "$DEST")" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          ACTUAL=$("$APKSIGNER" verify --print-certs "$DEST" | grep -Po '(?<=certificate SHA-256 digest: )\w+' | head -n1)
+          if [[ "$ACTUAL" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::签名证书不匹配：$ACTUAL"
+            exit 1
+          fi
+          echo "path=$DEST" >> "$GITHUB_OUTPUT"
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.name_apk.outputs.apk_name }}
-          path: ${{ steps.name_apk.outputs.apk_path }}
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Create GitHub Release and upload APK
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: 计时助手 v${{ steps.name_apk.outputs.version }}
-          files: ${{ steps.name_apk.outputs.apk_path }}
-          draft: false
-          prerelease: false
+      - name: Publish release
+        if: steps.version.outputs.release == 'true'
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          NAME: ${{ steps.version.outputs.name }}
+          APK: ${{ steps.apk.outputs.path }}
+        run: |
+          set -euo pipefail
+          PREV=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)
+          RANGE=${PREV:+$PREV..HEAD}
+          {
+            echo "## 计时助手 v$NAME"
+            echo
+            git log ${RANGE:-HEAD} --no-merges --max-count=30 --pretty='- %s'
+          } > notes.md
+          gh release create "$TAG" "$APK" \
+            --target "$GITHUB_SHA" \
+            --title "计时助手 v$NAME" \
+            --notes-file notes.md
