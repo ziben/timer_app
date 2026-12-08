@@ -1,10 +1,15 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../models/timer_record.dart';
-import '../services/database_service.dart';
-import '../services/alert_service.dart';
+
 import '../constants/app_constants.dart';
+import '../data/platform/native_alert_gateway.dart';
+import '../data/repositories/preferences_repository.dart';
+import '../data/repositories/timer_record_repository.dart';
+import '../domain/services/pomodoro_state_machine.dart';
+import '../models/timer_record.dart';
+import '../services/alert_service.dart';
 import '../utils/time_formatter.dart';
 
 enum PomodoroPhase { focus, shortBreak }
@@ -12,15 +17,16 @@ enum PomodoroPhase { focus, shortBreak }
 /// 计时器状态管理类
 ///
 /// 负责管理计时器的完整生命周期，包括：
-/// - 启动、暂停、继续、停止计时（按可见秒/进度阶跃降频通知）
+/// - 启动、暂停、继续、停止计时（1Hz 可见秒通知节流 + 按秒阶跃的独立进度流）
 /// - 番茄钟自动循环（专注 ↔ 短休息）与跳过休息
-/// - 记录与自定义标签管理（零分配不可变列表缓存）
-/// - 偏好设置、常亮状态、通知栏/小米灵动岛实时同步、闹钟播放及 10 秒自动停止
+/// - 倒计时进行中动态加时
+/// - 偏好设置、常亮状态、通知栏/小米灵动岛实时同步、闹钟播放及自动停止
 class TimerProvider extends ChangeNotifier {
   TimerProvider({
     Future<void> Function()? playCountdownAlert,
     Future<void> Function()? stopCountdownAlert,
     VoidCallback? onRecordSaved,
+    void Function(TimerRecord record)? onRecordInserted,
     Future<void> Function(bool enabled)? onKeepScreenOnChanged,
     Future<void> Function(DateTime triggerAt)? onScheduleNotification,
     Future<void> Function()? onCancelNotification,
@@ -29,10 +35,14 @@ class TimerProvider extends ChangeNotifier {
     Future<void> Function()? onCancelOngoingNotification,
     DateTime Function()? clock,
     Duration alarmAutoStopDuration = const Duration(seconds: 10),
+    TimerRecordRepository? recordRepository,
+    PreferencesRepository? preferencesRepository,
+    NativeAlertGateway? alertGateway,
   })  : _customPlayCountdownAlert = playCountdownAlert,
         _stopCountdownAlert =
             stopCountdownAlert ?? AlertService.stopCountdownAlarm,
         _onRecordSaved = onRecordSaved,
+        _onRecordInserted = onRecordInserted,
         _onKeepScreenOnChanged =
             onKeepScreenOnChanged ?? AlertService.setKeepScreenOn,
         _customScheduleNotification = onScheduleNotification,
@@ -43,7 +53,10 @@ class TimerProvider extends ChangeNotifier {
         _onCancelOngoingNotification = onCancelOngoingNotification ??
             AlertService.cancelOngoingNotification,
         _now = clock ?? DateTime.now,
-        _alarmAutoStopDuration = alarmAutoStopDuration {
+        _alarmAutoStopDuration = alarmAutoStopDuration,
+        _recordRepository = recordRepository ?? SqliteTimerRecordRepository(),
+        _prefsRepo = preferencesRepository ?? PreferencesRepository(),
+        _alertGateway = alertGateway ?? const NativeAlertGateway() {
     _unmodifiableAllAvailableTags = List.unmodifiable(_presetTags);
   }
 
@@ -75,6 +88,7 @@ class TimerProvider extends ChangeNotifier {
   final Future<void> Function()? _customPlayCountdownAlert;
   final Future<void> Function() _stopCountdownAlert;
   VoidCallback? _onRecordSaved;
+  void Function(TimerRecord record)? _onRecordInserted;
   final Future<void> Function(bool enabled) _onKeepScreenOnChanged;
   final Future<void> Function(DateTime triggerAt)? _customScheduleNotification;
   final Future<void> Function() _onCancelNotification;
@@ -83,6 +97,9 @@ class TimerProvider extends ChangeNotifier {
   final Future<void> Function() _onCancelOngoingNotification;
   final DateTime Function() _now;
   final Duration _alarmAutoStopDuration;
+  final TimerRecordRepository _recordRepository;
+  final PreferencesRepository _prefsRepo;
+  final NativeAlertGateway _alertGateway;
 
   bool _disposed = false;
   Timer? _timer;
@@ -114,7 +131,7 @@ class TimerProvider extends ChangeNotifier {
   int _alarmRemainingSeconds = 0;
 
   int _lastNotifiedSecond = -1;
-  int _lastNotifiedProgressStep = -1;
+  final ValueNotifier<double> _smoothProgress = ValueNotifier<double>(0.0);
 
   List<String> _tags = [];
   List<String> _customTags = [];
@@ -123,7 +140,6 @@ class TimerProvider extends ChangeNotifier {
   late List<String> _unmodifiableAllAvailableTags;
 
   String? _errorMessage;
-  Future<void> _prefsQueue = Future.value();
 
   final StreamController<bool> _countdownCompleted =
       StreamController<bool>.broadcast();
@@ -133,10 +149,7 @@ class TimerProvider extends ChangeNotifier {
   /// 预制标签列表
   final List<String> _presetTags = AppConstants.presetTags;
 
-  final DatabaseService _databaseService = DatabaseService.instance;
-
   // Getters
-
   bool get isRunning => _isRunning;
   bool get isCountdown => _isCountdown;
   bool get keepScreenOn => _keepScreenOn;
@@ -159,6 +172,7 @@ class TimerProvider extends ChangeNotifier {
   Duration get countdownDuration =>
       Duration(milliseconds: _countdownDurationMilliseconds);
   int get elapsedSeconds => _elapsedMilliseconds ~/ 1000;
+  int get currentElapsedMilliseconds => _computeLiveElapsedMilliseconds();
   List<String> get tags => _unmodifiableTags;
   List<String> get presetTags => _presetTags;
   List<String> get customTags => _unmodifiableCustomTags;
@@ -166,10 +180,55 @@ class TimerProvider extends ChangeNotifier {
   DateTime? get startTime => _startTime;
   String? get errorMessage => _errorMessage;
 
+  /// 按可见秒阶跃的独立进度通道（仅重绘表盘 Painter，不触发 Widget 树 rebuild）。
+  ValueListenable<double> get smoothProgressListenable => _smoothProgress;
+
   double get countdownProgress {
     if (!_isCountdown || _countdownDurationMilliseconds <= 0) return 0.0;
     return (_elapsedMilliseconds / _countdownDurationMilliseconds)
         .clamp(0.0, 1.0);
+  }
+
+  /// 计算实时表盘弧线进度（倒计时为 0..1，正计时为 60 秒循环扫秒 0..1）。
+  double computeDialProgress() =>
+      _dialProgressFor(_computeLiveElapsedMilliseconds());
+
+  double _dialProgressFor(int elapsedMs) {
+    if (_isCountdown) {
+      if (_countdownDurationMilliseconds <= 0) return 0.0;
+      return (elapsedMs / _countdownDurationMilliseconds).clamp(0.0, 1.0);
+    }
+    return (elapsedMs % 60000) / 60000.0;
+  }
+
+  int _steppedElapsedMilliseconds() {
+    if (_isCountdown) {
+      final remaining = (_countdownDurationMilliseconds - _elapsedMilliseconds)
+          .clamp(0, _countdownDurationMilliseconds)
+          .toInt();
+      return _countdownDurationMilliseconds - (remaining ~/ 1000) * 1000;
+    }
+    return (_elapsedMilliseconds ~/ 1000) * 1000;
+  }
+
+  int _computeLiveElapsedMilliseconds() {
+    if (!_isRunning || _resumeTime == null) {
+      return _elapsedMilliseconds;
+    }
+    final diff = _now().difference(_resumeTime!).inMilliseconds;
+    final live = _accumulatedMilliseconds + (diff > 0 ? diff : 0);
+    if (_isCountdown) {
+      return live.clamp(0, _countdownDurationMilliseconds).toInt();
+    }
+    return live;
+  }
+
+  void _updateSmoothProgress() {
+    if (_disposed) return;
+    final next = _dialProgressFor(_steppedElapsedMilliseconds());
+    if (_smoothProgress.value != next) {
+      _smoothProgress.value = next;
+    }
   }
 
   bool consumeRestoredFlag() {
@@ -195,28 +254,23 @@ class TimerProvider extends ChangeNotifier {
     return _elapsedMilliseconds ~/ 1000;
   }
 
-  int _currentProgressStep() {
-    if (!_isCountdown) return 0;
-    return (countdownProgress * 200).floor();
-  }
-
   void _syncThrottleSnapshot() {
     _lastNotifiedSecond = _currentDisplayedSecond();
-    _lastNotifiedProgressStep = _currentProgressStep();
+    _updateSmoothProgress();
   }
 
   void _resetThrottleSnapshot() {
     _lastNotifiedSecond = -1;
-    _lastNotifiedProgressStep = -1;
+    _updateSmoothProgress();
   }
 
+  /// 仅当可见秒数变化时触发 Widget 树 notifyListeners()（统一 1Hz 节流），
+  /// 表盘连续弧度通过 smoothProgressListenable 单独驱动。
   void _notifyIfTickVisibleChanged() {
+    _updateSmoothProgress();
     final displayedSecond = _currentDisplayedSecond();
-    final progressStep = _currentProgressStep();
-    if (displayedSecond != _lastNotifiedSecond ||
-        (_isCountdown && progressStep != _lastNotifiedProgressStep)) {
+    if (displayedSecond != _lastNotifiedSecond) {
       _lastNotifiedSecond = displayedSecond;
-      _lastNotifiedProgressStep = progressStep;
       _safeNotify();
     }
   }
@@ -242,14 +296,7 @@ class TimerProvider extends ChangeNotifier {
   }
 
   void _enqueuePrefWrite(Future<void> Function(SharedPreferences prefs) task) {
-    _prefsQueue = _prefsQueue.then((_) async {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await task(prefs);
-      } catch (e) {
-        debugPrint('写入本地偏好失败: $e');
-      }
-    });
+    unawaited(_prefsRepo.enqueueWrite(task, debugContext: '写入计时偏好'));
   }
 
   /// 设置标签
@@ -316,6 +363,7 @@ class TimerProvider extends ChangeNotifier {
       _elapsedMilliseconds = 0;
     }
     _errorMessage = null;
+    _updateSmoothProgress();
     _safeNotify();
     _enqueuePrefWrite((prefs) async {
       await prefs.setBool(_prefPomodoroEnabled, enabled);
@@ -349,6 +397,29 @@ class TimerProvider extends ChangeNotifier {
     _enqueuePrefWrite(
       (prefs) => prefs.setBool(_prefAutoStartNextPhase, enabled),
     );
+  }
+
+  /// 倒计时进行中或暂停时临时追加分钟数（如 +1分 / +5分）。
+  void addCountdownMinutes(int minutes) {
+    if (!_isCountdown || minutes <= 0 || _isCompletingCountdown || _isSaving) {
+      return;
+    }
+    final addMs = minutes * 60 * 1000;
+    _countdownDurationMilliseconds += addMs;
+    if (_pomodoroPhase == PomodoroPhase.focus && _startTime == null) {
+      _focusDurationMilliseconds = _countdownDurationMilliseconds;
+    }
+    _syncThrottleSnapshot();
+    if (_startTime != null) {
+      _persistSession();
+      _syncOngoingNotification();
+      if (_isRunning) {
+        _scheduleCountdownReminderIfNeeded();
+      }
+    } else {
+      _saveModeAndDurationPreferences();
+    }
+    _safeNotify();
   }
 
   /// 开启或关闭系统通知栏接入。
@@ -440,7 +511,7 @@ class TimerProvider extends ChangeNotifier {
     await _stopCountdownAlert();
   }
 
-  /// 响应原生层回传的响铃状态变化（例如后台自动 10 秒停止或状态同步）。
+  /// 响应原生层回传的响铃状态变化。
   void handleNativeAlarmStateChanged(bool isRinging, int remainingSeconds) {
     if (_disposed) return;
     if (!isRinging) {
@@ -453,8 +524,9 @@ class TimerProvider extends ChangeNotifier {
       return;
     }
 
-    final safeRemaining =
-        remainingSeconds > 0 ? remainingSeconds : _alarmAutoStopDuration.inSeconds;
+    final safeRemaining = remainingSeconds > 0
+        ? remainingSeconds
+        : _alarmAutoStopDuration.inSeconds;
     final wasRinging = _isAlarmRinging;
     _isAlarmRinging = true;
     _alarmRemainingSeconds = safeRemaining;
@@ -464,11 +536,11 @@ class TimerProvider extends ChangeNotifier {
     _safeNotify();
   }
 
-  /// 从原生层同步当前闹钟是否仍在响铃（如从后台恢复前台时）。
+  /// 从原生层同步当前闹钟是否仍在响铃。
   Future<void> syncAlarmStateFromNative() async {
     if (_disposed || _customPlayCountdownAlert != null) return;
     final wasRingingBeforeQuery = _isAlarmRinging;
-    final state = await AlertService.getAlarmState();
+    final state = await _alertGateway.getAlarmState();
     if (_disposed) return;
     if (state.isRinging) {
       handleNativeAlarmStateChanged(true, state.remainingSeconds);
@@ -480,7 +552,7 @@ class TimerProvider extends ChangeNotifier {
     }
   }
 
-  /// 处理通知栏快捷操作（暂停 / 继续 / 停止 / 跳过休息 / 停止闹钟）。
+  /// 处理通知栏快捷操作。
   void handleNativeNotificationAction(String action) {
     if (_disposed) return;
     switch (action) {
@@ -559,7 +631,7 @@ class TimerProvider extends ChangeNotifier {
       unawaited(customAlert());
     } else {
       unawaited(
-        AlertService.playCountdownAlarm(
+        _alertGateway.playCountdownAlarm(
           soundUri: _alarmSoundUri,
           durationSeconds: initialSeconds,
           title: title,
@@ -571,15 +643,20 @@ class TimerProvider extends ChangeNotifier {
     }
   }
 
-  /// 绑定记录保存成功回调（用于跨页同步刷新）。
+  /// 绑定记录保存成功回调（兼容旧版全量通知）。
   void setOnRecordSaved(VoidCallback? callback) {
     _onRecordSaved = callback;
+  }
+
+  /// 绑定记录增量插入回调（供 RecordsProvider 走 O(1) 缓存同步）。
+  void setOnRecordInserted(void Function(TimerRecord record)? callback) {
+    _onRecordInserted = callback;
   }
 
   /// 从本地偏好设置恢复模式、倒计时时长、番茄循环、常亮设置、自定义标签及未完成会话。
   Future<void> loadPreferences() async {
     try {
-      await _prefsQueue;
+      await _prefsRepo.flush();
       final prefs = await SharedPreferences.getInstance();
       if (_disposed) return;
 
@@ -723,6 +800,7 @@ class TimerProvider extends ChangeNotifier {
         }
       }
 
+      _updateSmoothProgress();
       if (changed) _safeNotify();
     } catch (e) {
       debugPrint('加载偏好设置失败: $e');
@@ -810,27 +888,18 @@ class TimerProvider extends ChangeNotifier {
       baseTimeMillis = nowMs;
     }
 
-    final String title;
-    if (isBreakPhase) {
-      title = _isRunning ? '短休息进行中' : '休息已暂停';
-    } else if (_isCountdown) {
-      title = _isRunning
-          ? (_pomodoroEnabled ? '专注 · 第 ${_completedPomodoroCycles + 1} 轮' : '倒计时专注中')
-          : '倒计时已暂停';
-    } else {
-      title = _isRunning ? '正计时进行中' : '正计时已暂停';
-    }
-
-    final String subtitle;
-    if (_tags.isNotEmpty) {
-      subtitle = _tags.join(' · ');
-    } else if (!_isRunning) {
-      subtitle = '';
-    } else if (isBreakPhase) {
-      subtitle = '放松片刻，准备下一轮';
-    } else {
-      subtitle = '点击返回查看详情';
-    }
+    final title = PomodoroStateMachine.notificationTitle(
+      isBreakPhase: isBreakPhase,
+      isRunning: _isRunning,
+      isCountdown: _isCountdown,
+      pomodoroEnabled: _pomodoroEnabled,
+      completedCycles: _completedPomodoroCycles,
+    );
+    final subtitle = PomodoroStateMachine.notificationSubtitle(
+      tags: _tags,
+      isRunning: _isRunning,
+      isBreakPhase: isBreakPhase,
+    );
 
     unawaited(
       _onUpdateOngoingNotification(
@@ -852,9 +921,8 @@ class TimerProvider extends ChangeNotifier {
 
   void _scheduleCountdownReminderIfNeeded() {
     if (!_notificationEnabled || !_isCountdown) return;
-    final remainingMs =
-        (_countdownDurationMilliseconds - _elapsedMilliseconds)
-            .clamp(0, _countdownDurationMilliseconds);
+    final remainingMs = (_countdownDurationMilliseconds - _elapsedMilliseconds)
+        .clamp(0, _countdownDurationMilliseconds);
     if (remainingMs <= 0) return;
     final triggerAt = _now().add(Duration(milliseconds: remainingMs));
     final customScheduler = _customScheduleNotification;
@@ -864,7 +932,7 @@ class TimerProvider extends ChangeNotifier {
     }
     if (isBreakPhase) {
       unawaited(
-        AlertService.scheduleCountdownNotification(
+        _alertGateway.scheduleCountdownNotification(
           triggerAt,
           title: '休息结束',
           body: '准备开始下一轮专注',
@@ -876,7 +944,7 @@ class TimerProvider extends ChangeNotifier {
       );
     } else {
       unawaited(
-        AlertService.scheduleCountdownNotification(
+        _alertGateway.scheduleCountdownNotification(
           triggerAt,
           soundUri: _alarmSoundUri,
           xiaomiIslandEnabled: _xiaomiIslandEnabled,
@@ -1020,6 +1088,7 @@ class TimerProvider extends ChangeNotifier {
           if (_isCountdown &&
               _elapsedMilliseconds >= _countdownDurationMilliseconds) {
             _elapsedMilliseconds = _countdownDurationMilliseconds;
+            _updateSmoothProgress();
             unawaited(_completeCountdown());
             return;
           }
@@ -1073,6 +1142,7 @@ class TimerProvider extends ChangeNotifier {
           startTimer();
         } else {
           _clearSession();
+          _updateSmoothProgress();
           _safeNotify();
         }
         return;
@@ -1109,6 +1179,7 @@ class TimerProvider extends ChangeNotifier {
           startTimer();
         } else {
           _clearSession();
+          _updateSmoothProgress();
           _safeNotify();
         }
       }
@@ -1126,6 +1197,7 @@ class TimerProvider extends ChangeNotifier {
     if (_isCountdown &&
         _elapsedMilliseconds >= _countdownDurationMilliseconds) {
       _elapsedMilliseconds = _countdownDurationMilliseconds;
+      _updateSmoothProgress();
       unawaited(_completeCountdown());
       return;
     }
@@ -1173,16 +1245,27 @@ class TimerProvider extends ChangeNotifier {
     );
 
     try {
-      await _databaseService.insertRecord(record);
+      final insertedId = await _recordRepository.insertRecord(record);
+      final savedRecord = TimerRecord(
+        id: insertedId,
+        startTime: record.startTime,
+        endTime: record.endTime,
+        duration: record.duration,
+        tags: record.tags,
+        date: record.date,
+      );
       _errorMessage = null;
       _reset(preserveCycles: _pomodoroEnabled);
-      _onRecordSaved?.call();
+      if (_onRecordInserted != null) {
+        _onRecordInserted!.call(savedRecord);
+      } else {
+        _onRecordSaved?.call();
+      }
       return true;
     } catch (e, stackTrace) {
       _errorMessage = '保存记录失败: $e';
       if (kDebugMode) {
-        print('保存记录失败: $e');
-        print(stackTrace);
+        debugPrint('保存记录失败: $e\n$stackTrace');
       }
       _safeNotify();
       return false;
@@ -1228,6 +1311,7 @@ class TimerProvider extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     _cancelAlarmTimers();
+    _smoothProgress.dispose();
     _countdownCompleted.close();
     _phaseNotifications.close();
     super.dispose();

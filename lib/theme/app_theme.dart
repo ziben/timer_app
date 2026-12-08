@@ -1,21 +1,21 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static const canvas = Color(0xFFF1F4F8);
+  static const canvas = Color(0xFFF4F5F7);
   static const surface = Color(0xFFFFFFFF);
-  static const surfaceMuted = Color(0xFFE8EDF3);
-  static const ink = Color(0xFF142033);
-  static const muted = Color(0xFF66758A);
-  static const accent = Color(0xFF2D67F6);
-  static const accentStrong = Color(0xFF1C4DC4);
-  static const accentSoft = Color(0xFFDDE7FF);
-  static const warm = Color(0xFFF2A93B);
-  static const warmSoft = Color(0xFFFFE9C2);
-  static const success = Color(0xFF2B9A68);
-  static const successSoft = Color(0xFFDDF4E9);
-  static const danger = Color(0xFFD94F5C);
-  static const dangerSoft = Color(0xFFFDE2E5);
-  static const line = Color(0xFFDCE3EC);
+  static const surfaceMuted = Color(0xFFEBEEF3);
+  static const ink = Color(0xFF0F172A);
+  static const muted = Color(0xFF64748B);
+  static const accent = Color(0xFF2563EB);
+  static const accentStrong = Color(0xFF1D4ED8);
+  static const accentSoft = Color(0xFFDBEAFE);
+  static const warm = Color(0xFFD97706);
+  static const warmSoft = Color(0xFFFEF3C7);
+  static const success = Color(0xFF059669);
+  static const successSoft = Color(0xFFD1FAE5);
+  static const danger = Color(0xFFE11D48);
+  static const dangerSoft = Color(0xFFFFE4E6);
+  static const line = Color(0xFFE2E8F0);
 }
 
 @immutable
@@ -87,39 +87,39 @@ class AppPalette extends ThemeExtension<AppPalette> {
     dangerSoft: AppColors.dangerSoft,
     line: AppColors.line,
     glassTint: Colors.white,
-    glassHighlight: Color(0x6BFFFFFF),
-    glassShadow: Color(0x1A000000),
-    orbPrimary: Color(0x332D67F6),
-    orbSecondary: Color(0x2EF2A93B),
-    overviewBg: AppColors.ink,
+    glassHighlight: Color(0x88FFFFFF),
+    glassShadow: Color(0x140F172A),
+    orbPrimary: Color(0x182563EB),
+    orbSecondary: Color(0x14D97706),
+    overviewBg: Color(0xFF0F172A),
     overviewFg: Colors.white,
-    overviewMuted: Color(0xB3FFFFFF),
+    overviewMuted: Color(0xB8FFFFFF),
   );
 
   static const dark = AppPalette(
-    canvas: Color(0xFF0B111C),
-    surface: Color(0xFF141D2C),
-    surfaceMuted: Color(0xFF1D293D),
-    ink: Color(0xFFF1F5FA),
+    canvas: Color(0xFF090D16),
+    surface: Color(0xFF111827),
+    surfaceMuted: Color(0xFF1A2333),
+    ink: Color(0xFFF8FAFC),
     muted: Color(0xFF94A3B8),
-    accent: Color(0xFF5A8BFF),
-    accentStrong: Color(0xFF8AB0FF),
-    accentSoft: Color(0xFF1C2E4F),
-    warm: Color(0xFFF5B74F),
-    warmSoft: Color(0xFF3A2D18),
-    success: Color(0xFF3CC285),
-    successSoft: Color(0xFF143527),
-    danger: Color(0xFFEB6B77),
-    dangerSoft: Color(0xFF3C1C22),
-    line: Color(0xFF243147),
-    glassTint: Color(0xFF1A2639),
-    glassHighlight: Color(0x38FFFFFF),
+    accent: Color(0xFF3B82F6),
+    accentStrong: Color(0xFF60A5FA),
+    accentSoft: Color(0xFF172554),
+    warm: Color(0xFFF59E0B),
+    warmSoft: Color(0xFF451A03),
+    success: Color(0xFF10B981),
+    successSoft: Color(0xFF064E3B),
+    danger: Color(0xFFF43F5E),
+    dangerSoft: Color(0xFF4C0519),
+    line: Color(0xFF1F2937),
+    glassTint: Color(0xFF141D2E),
+    glassHighlight: Color(0x28FFFFFF),
     glassShadow: Color(0x47000000),
-    orbPrimary: Color(0x385A8BFF),
-    orbSecondary: Color(0x29F5B74F),
-    overviewBg: Color(0xFF1A2740),
-    overviewFg: Color(0xFFF1F5FA),
-    overviewMuted: Color(0xB3F1F5FA),
+    orbPrimary: Color(0x1E3B82F6),
+    orbSecondary: Color(0x16F59E0B),
+    overviewBg: Color(0xFF131C31),
+    overviewFg: Color(0xFFF8FAFC),
+    overviewMuted: Color(0xB8F8FAFC),
   );
 
   @override
@@ -230,20 +230,19 @@ ThemeData _buildThemeFromPalette(AppPalette palette, Brightness brightness) {
     brightness: brightness,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: palette.canvas,
-    fontFamily: 'sans',
     extensions: [palette],
     textTheme: TextTheme(
       headlineMedium: TextStyle(
         color: palette.ink,
-        fontSize: 30,
+        fontSize: 28,
         fontWeight: FontWeight.w700,
-        letterSpacing: -0.7,
+        letterSpacing: -0.6,
       ),
       titleLarge: TextStyle(
         color: palette.ink,
         fontSize: 20,
         fontWeight: FontWeight.w700,
-        letterSpacing: -0.2,
+        letterSpacing: -0.3,
       ),
       titleMedium: TextStyle(
         color: palette.ink,
@@ -252,11 +251,11 @@ ThemeData _buildThemeFromPalette(AppPalette palette, Brightness brightness) {
       ),
       bodyLarge: TextStyle(
         color: palette.ink,
-        fontSize: 16,
+        fontSize: 15,
       ),
       bodyMedium: TextStyle(
         color: palette.muted,
-        fontSize: 14,
+        fontSize: 13.5,
       ),
       bodySmall: TextStyle(
         color: palette.muted,
@@ -287,16 +286,16 @@ ThemeData _buildThemeFromPalette(AppPalette palette, Brightness brightness) {
       filled: true,
       fillColor: palette.surface,
       border: OutlineInputBorder(
-        borderRadius: const BorderRadius.all(Radius.circular(16)),
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
         borderSide: BorderSide(color: palette.line),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: const BorderRadius.all(Radius.circular(16)),
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
         borderSide: BorderSide(color: palette.line),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: const BorderRadius.all(Radius.circular(16)),
-        borderSide: BorderSide(color: palette.accent, width: 2),
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
+        borderSide: BorderSide(color: palette.accent, width: 1.8),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
+/// 单层 RepaintBoundary 极简渐变微光画布，避免多层模糊与圆球堆叠开销。
 class AmbientBackground extends StatelessWidget {
   const AmbientBackground({
     super.key,
@@ -21,49 +22,12 @@ class AmbientBackground extends StatelessWidget {
       children: [
         Positioned.fill(
           child: RepaintBoundary(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                ColoredBox(color: palette.canvas),
-                Positioned(
-                  top: -120,
-                  left: -90,
-                  child: IgnorePointer(
-                    child: Container(
-                      width: 340,
-                      height: 340,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            palette.orbPrimary,
-                            palette.orbPrimary.withValues(alpha: 0),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 220,
-                  right: -110,
-                  child: IgnorePointer(
-                    child: Container(
-                      width: 320,
-                      height: 320,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            palette.orbSecondary,
-                            palette.orbSecondary.withValues(alpha: 0),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+            child: CustomPaint(
+              painter: _AmbientWashPainter(
+                canvasColor: palette.canvas,
+                primaryTint: palette.orbPrimary,
+                secondaryTint: palette.orbSecondary,
+              ),
             ),
           ),
         ),
@@ -73,6 +37,48 @@ class AmbientBackground extends StatelessWidget {
   }
 }
 
+class _AmbientWashPainter extends CustomPainter {
+  const _AmbientWashPainter({
+    required this.canvasColor,
+    required this.primaryTint,
+    required this.secondaryTint,
+  });
+
+  final Color canvasColor;
+  final Color primaryTint;
+  final Color secondaryTint;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(rect, Paint()..color = canvasColor);
+
+    final topLeftPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(-0.85, -0.92),
+        radius: 0.9,
+        colors: [primaryTint, primaryTint.withValues(alpha: 0)],
+      ).createShader(rect);
+    canvas.drawRect(rect, topLeftPaint);
+
+    final midRightPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0.95, 0.05),
+        radius: 0.85,
+        colors: [secondaryTint, secondaryTint.withValues(alpha: 0)],
+      ).createShader(rect);
+    canvas.drawRect(rect, midRightPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AmbientWashPainter oldDelegate) {
+    return oldDelegate.canvasColor != canvasColor ||
+        oldDelegate.primaryTint != primaryTint ||
+        oldDelegate.secondaryTint != secondaryTint;
+  }
+}
+
+/// 轻量表面容器：保留已有外部 API，默认低成本纯色边框渲染，按需启用磨砂。
 class LiquidGlassSurface extends StatelessWidget {
   const LiquidGlassSurface({
     super.key,
@@ -80,7 +86,7 @@ class LiquidGlassSurface extends StatelessWidget {
     this.padding = EdgeInsets.zero,
     this.borderRadius = const BorderRadius.all(Radius.circular(24)),
     this.tint,
-    this.blurSigma = 22,
+    this.blurSigma = 16,
     this.useBlur = true,
     this.semanticLabel,
   });
@@ -97,45 +103,30 @@ class LiquidGlassSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final effectiveTint = tint ?? palette.glassTint;
-    final mediaQuery = MediaQuery.maybeOf(context);
-    final reduceTransparency = mediaQuery?.highContrast ?? false;
+    final reduceTransparency =
+        MediaQuery.maybeOf(context)?.highContrast ?? false;
     final skipBlur = !useBlur || reduceTransparency;
-    final fill =
-        effectiveTint.withValues(alpha: reduceTransparency ? 0.98 : 0.72);
-    final highlight = palette.glassHighlight.withValues(
-      alpha: reduceTransparency ? 0.75 : palette.glassHighlight.a,
+    final fill = effectiveTint.withValues(
+      alpha: reduceTransparency ? 0.98 : (skipBlur ? 0.92 : 0.80),
     );
 
-    final layered = Stack(
-      children: [
-        Positioned.fill(child: ColoredBox(color: fill)),
-        Padding(padding: padding, child: child),
-        Positioned.fill(
-          child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: borderRadius,
-                border: Border.all(
-                  color: highlight,
-                  width: reduceTransparency ? 1 : 1.2,
-                ),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    highlight,
-                    Colors.transparent,
-                    palette.glassShadow.withValues(
-                      alpha: reduceTransparency ? 0.06 : palette.glassShadow.a,
-                    ),
-                  ],
-                  stops: const [0, 0.38, 1],
-                ),
-              ),
-            ),
-          ),
+    final content = DecoratedBox(
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: borderRadius,
+        border: Border.all(
+          color: palette.line,
+          width: 1,
         ),
-      ],
+        boxShadow: [
+          BoxShadow(
+            color: palette.glassShadow,
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Padding(padding: padding, child: child),
     );
 
     return Semantics(
@@ -144,10 +135,10 @@ class LiquidGlassSurface extends StatelessWidget {
       child: ClipRRect(
         borderRadius: borderRadius,
         child: skipBlur
-            ? layered
+            ? content
             : BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-                child: layered,
+                child: content,
               ),
       ),
     );
@@ -178,17 +169,17 @@ class GlassIconButton extends StatelessWidget {
     final effectiveFg = foregroundColor ?? palette.ink;
 
     return LiquidGlassSurface(
-      borderRadius: BorderRadius.circular(18),
-      tint: tint ?? palette.glassTint,
+      borderRadius: BorderRadius.circular(16),
+      tint: tint ?? palette.surface,
       useBlur: useBlur,
       semanticLabel: tooltip,
       child: IconButton(
         onPressed: onPressed,
         tooltip: tooltip,
-        icon: Icon(icon),
+        icon: Icon(icon, size: 20),
         color: effectiveFg,
-        splashRadius: 22,
-        constraints: const BoxConstraints.tightFor(width: 46, height: 46),
+        splashRadius: 21,
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
       ),
     );
   }
@@ -217,19 +208,19 @@ class GlassActionButton extends StatelessWidget {
     final palette = context.palette;
     final enabled = onPressed != null;
     final effectiveTint =
-        enabled ? (tint ?? palette.glassTint) : palette.surfaceMuted;
+        enabled ? (tint ?? palette.surface) : palette.surfaceMuted;
     final effectiveForeground =
         enabled ? (foregroundColor ?? palette.ink) : palette.muted;
-    final mediaQuery = MediaQuery.maybeOf(context);
-    final reduceMotion = mediaQuery?.disableAnimations ?? false;
+    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
     return AnimatedOpacity(
       duration:
-          reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
-      opacity: enabled ? 1 : 0.72,
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 160),
+      opacity: enabled ? 1 : 0.7,
       child: LiquidGlassSurface(
         borderRadius: BorderRadius.circular(24),
         tint: effectiveTint,
+        useBlur: false,
         semanticLabel: label,
         child: Material(
           color: Colors.transparent,
@@ -251,8 +242,8 @@ class GlassActionButton extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(
-                horizontal: 22,
-                vertical: 15,
+                horizontal: 20,
+                vertical: 14,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
