@@ -282,6 +282,15 @@ ThemeData _buildThemeFromPalette(AppPalette palette, Brightness brightness) {
         side: BorderSide(color: palette.line),
       ),
     ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: palette.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(28)),
+        side: BorderSide(color: palette.line),
+      ),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: palette.surface,

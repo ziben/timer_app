@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../constants/app_constants.dart';
 import '../core/design_system/app_feedback.dart';
+import '../core/design_system/app_dialog.dart';
 import '../core/design_system/app_surfaces.dart';
 import '../core/navigation/app_tab_controller.dart';
 import '../domain/services/records_aggregator.dart';
@@ -192,29 +193,16 @@ class _RecordsScreenState extends State<RecordsScreen> {
     RecordsProvider recordsProvider,
     TimerRecord record,
   ) async {
-    final palette = context.palette;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('确认删除'),
-        content: const Text('确定要删除这条计时记录吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              '删除',
-              style: TextStyle(color: palette.danger),
-            ),
-          ),
-        ],
-      ),
+    final confirmed = await AppDialog.confirm(
+      context,
+      icon: Icons.delete_outline_rounded,
+      title: '删除这条记录？',
+      message: '删除后可在提示条中撤销。',
+      confirmLabel: '删除',
+      destructive: true,
     );
 
-    if (confirmed == true) {
+    if (confirmed && mounted) {
       await _performDeleteWithUndo(recordsProvider, record);
     }
   }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/design_system/app_feedback.dart';
+import '../../../core/design_system/app_dialog.dart';
 import '../../../core/design_system/app_surfaces.dart';
 import '../../../providers/timer_provider.dart';
 import '../../../theme/app_theme.dart';
@@ -88,8 +89,16 @@ class TimerControlsBar extends StatelessWidget {
               TactileIconButton(
                 icon: Icons.restart_alt_rounded,
                 tooltip: '结束循环',
-                onPressed: () {
-                  AppHaptics.light();
+                onPressed: () async {
+                  final confirmed = await AppDialog.confirm(
+                    context,
+                    icon: Icons.stop_circle_outlined,
+                    title: '结束番茄循环？',
+                    message: '将停止当前休息并回到初始状态，已保存的记录不受影响。',
+                    confirmLabel: '结束循环',
+                    destructive: true,
+                  );
+                  if (!confirmed) return;
                   timerProvider.resetTimer();
                   onResetPressed();
                 },
@@ -125,8 +134,16 @@ class TimerControlsBar extends StatelessWidget {
               icon: Icons.restart_alt_rounded,
               tooltip: '重置当前计时',
               onPressed: (state.hasElapsed && !state.isRunning)
-                  ? () {
-                      AppHaptics.light();
+                  ? () async {
+                      final confirmed = await AppDialog.confirm(
+                        context,
+                        icon: Icons.restart_alt_rounded,
+                        title: '重置当前计时？',
+                        message: '本次计时尚未保存，重置后将丢失。想保留请选择“停止并保存”。',
+                        confirmLabel: '重置',
+                        destructive: true,
+                      );
+                      if (!confirmed) return;
                       timerProvider.resetTimer();
                       onResetPressed();
                     }

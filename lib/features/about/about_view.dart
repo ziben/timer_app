@@ -362,16 +362,7 @@ class AboutView extends StatelessWidget {
               onTap: () => _copyVersion(context),
             ),
             Divider(height: 1, indent: 56, color: palette.line),
-            _InfoRow(
-              icon: Icons.system_update_rounded,
-              title: '检查更新',
-              trailing: Icon(
-                Icons.chevron_right_rounded,
-                size: 20,
-                color: palette.muted,
-              ),
-              onTap: () => checkAndShowUpdate(context),
-            ),
+            const _UpdateRow(),
             Divider(height: 1, indent: 56, color: palette.line),
             _InfoRow(
               icon: Icons.folder_outlined,
@@ -425,6 +416,50 @@ class AboutView extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _UpdateRow extends StatefulWidget {
+  const _UpdateRow();
+
+  @override
+  State<_UpdateRow> createState() => _UpdateRowState();
+}
+
+class _UpdateRowState extends State<_UpdateRow> {
+  bool _busy = false;
+
+  void _setBusy(bool value) {
+    if (mounted) setState(() => _busy = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return _InfoRow(
+      icon: Icons.system_update_rounded,
+      title: '检查更新',
+      trailing: _busy
+          ? SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: palette.accentStrong,
+              ),
+            )
+          : Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: palette.muted,
+            ),
+      onTap: _busy
+          ? null
+          : () {
+              AppHaptics.selection();
+              checkAndShowUpdate(context, onBusy: _setBusy);
+            },
     );
   }
 }

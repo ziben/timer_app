@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/design_system/app_feedback.dart';
+import '../../../core/design_system/app_dialog.dart';
 import '../../../core/design_system/app_surfaces.dart';
 import '../../../core/design_system/app_tokens.dart';
 import '../../../providers/timer_provider.dart';
@@ -37,30 +38,16 @@ class _TagSelectorCardState extends State<TagSelectorCard> {
     TimerProvider timerProvider,
     String tag,
   ) async {
-    AppHaptics.light();
-    final palette = context.palette;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('移除常用标签'),
-        content: Text('确定从常用标签中移除「$tag」吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              '移除',
-              style: TextStyle(color: palette.danger),
-            ),
-          ),
-        ],
-      ),
+    final confirmed = await AppDialog.confirm(
+      context,
+      icon: Icons.label_off_outlined,
+      title: '移除常用标签？',
+      message: '「$tag」将从常用标签中移除，已有记录不受影响。',
+      confirmLabel: '移除',
+      destructive: true,
     );
 
-    if (confirmed == true) {
+    if (confirmed) {
       timerProvider.removeCustomTag(tag);
     }
   }
