@@ -38,8 +38,8 @@ class AppConstants {
 
   // 应用信息常量
   static const String appName = '计时助手';
-  static const String appVersion = '1.2.1';
-  static const String appBuildNumber = '20261210';
+  static const String appVersion = '1.2.2';
+  static const String appBuildNumber = '20261211';
   static int get appBuildNumberValue => int.parse(appBuildNumber);
   static const String appTagline = '专注计时与每日统计工具';
   static String get fullVersion => 'v$appVersion ($appBuildNumber)';

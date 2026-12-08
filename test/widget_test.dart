@@ -985,7 +985,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('计时助手'), findsOneWidget);
-      expect(find.text('v1.2.1'), findsOneWidget);
+      expect(find.text('v1.2.2'), findsOneWidget);
       expect(find.text('双模式计时'), findsOneWidget);
       expect(find.text('仅保存在本机'), findsOneWidget);
       expect(find.text('开源许可'), findsOneWidget);
@@ -993,7 +993,7 @@ void main() {
 
       await tester.tap(find.text('版本'));
       await tester.pumpAndSettle();
-      expect(copiedText, '计时助手 v1.2.1 (20261210)');
+      expect(copiedText, '计时助手 v1.2.2 (20261211)');
       expect(find.text('已复制版本信息'), findsOneWidget);
 
       await tester.ensureVisible(find.text('开源许可'));
