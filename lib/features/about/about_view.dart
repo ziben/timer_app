@@ -8,6 +8,7 @@ import '../../core/design_system/app_surfaces.dart';
 import '../../providers/records_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../theme/app_theme.dart';
+import 'widgets/update_dialog.dart';
 
 class AboutView extends StatelessWidget {
   const AboutView({super.key});
@@ -23,7 +24,8 @@ class AboutView extends StatelessWidget {
   Future<void> _copyVersion(BuildContext context) async {
     AppHaptics.selection();
     await Clipboard.setData(
-      ClipboardData(text: '${AppConstants.appName} ${AppConstants.fullVersion}'),
+      ClipboardData(
+          text: '${AppConstants.appName} ${AppConstants.fullVersion}'),
     );
     if (!context.mounted) return;
     AppFeedback.showToast(context, '已复制版本信息');
@@ -361,10 +363,21 @@ class AboutView extends StatelessWidget {
             ),
             Divider(height: 1, indent: 56, color: palette.line),
             _InfoRow(
+              icon: Icons.system_update_rounded,
+              title: '检查更新',
+              trailing: Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: palette.muted,
+              ),
+              onTap: () => checkAndShowUpdate(context),
+            ),
+            Divider(height: 1, indent: 56, color: palette.line),
+            _InfoRow(
               icon: Icons.folder_outlined,
               title: '本地数据',
-              trailing: Selector<RecordsProvider,
-                  ({int totalCount, int dayCount})>(
+              trailing:
+                  Selector<RecordsProvider, ({int totalCount, int dayCount})>(
                 selector: (_, p) => (
                   totalCount: p.totalRecordsCount,
                   dayCount: p.dailyStats.length,

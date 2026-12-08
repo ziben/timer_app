@@ -3,7 +3,7 @@ description: 一个基于Flutter的计时应用，支持每日多次计时记录
 
 publish_to: 'none'
 
-version: 1.2.0+20261205
+version: 1.2.1+20261210
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -19,6 +19,7 @@ dependencies:
   provider: ^6.0.5
   intl: ^0.20.2
   shared_preferences: ^2.2.2
+  crypto: ^3.0.3
   flutter_localizations:
     sdk: flutter
 

@@ -24,6 +24,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        UpdateInstaller.register(flutterEngine.dartExecutor.binaryMessenger, this)
+
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "timer_app/alert")
         alertChannel = channel
         TimerNotificationBridge.attach(channel)
