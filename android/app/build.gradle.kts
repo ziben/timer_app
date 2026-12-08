@@ -29,6 +29,15 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        getByName("debug") {
+            // CI 通过 DEBUG_KEYSTORE_PATH 指定与已安装版本一致的签名密钥；本地构建仍使用默认 debug.keystore。
+            System.getenv("DEBUG_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let {
+                storeFile = file(it)
+            }
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

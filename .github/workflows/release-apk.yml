@@ -64,8 +64,9 @@ jobs:
             echo "::error::缺少 secret DEBUG_KEYSTORE_BASE64，无法生成可覆盖安装的 APK"
             exit 1
           fi
-          mkdir -p ~/.android
-          echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          KEYSTORE="$RUNNER_TEMP/debug.keystore"
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          echo "DEBUG_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
 
       - name: Set up Java
         if: steps.version.outputs.release == 'true'
