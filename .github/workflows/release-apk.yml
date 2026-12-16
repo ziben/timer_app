@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TZ: Asia/Shanghai
-      FLUTTER_VERSION: '3.47.9'
+      FLUTTER_VERSION: '3.50.3'
       # 与已安装用户一致的签名证书 SHA-256，不一致则拒绝发布，避免发出无法覆盖安装的包。
       EXPECTED_CERT_SHA256: ecc4c92bcd678b0829e7a061bbd0ece6e8fbcfcafcfa59abad6281dddf01f7db
     steps:
