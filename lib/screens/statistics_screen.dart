@@ -190,7 +190,12 @@ class StatisticsScreen extends StatelessWidget {
                   ),
                 SliverToBoxAdapter(child: _buildSectionTitle(context)),
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    0,
+                    16,
+                    20 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   sliver: SliverList.builder(
                     itemCount: data.dailyStatsEntries.length,
                     itemBuilder: (context, index) {

@@ -227,8 +227,10 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
           ),
           const SliverToBoxAdapter(child: TodayRecordsHeader()),
           const TodayRecordsSliverList(),
-          const SliverPadding(
-            padding: EdgeInsets.only(bottom: 20),
+          SliverPadding(
+            padding: EdgeInsets.only(
+              bottom: 20 + MediaQuery.paddingOf(context).bottom,
+            ),
           ),
         ],
       ),

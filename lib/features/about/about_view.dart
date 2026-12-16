@@ -64,7 +64,11 @@ class AboutView extends StatelessWidget {
           SliverToBoxAdapter(child: _buildAppGroup(context)),
           const SliverToBoxAdapter(child: _SectionLabel('数据与隐私')),
           SliverToBoxAdapter(child: _buildDataGroup(context)),
-          const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
+          SliverPadding(
+            padding: EdgeInsets.only(
+              bottom: 24 + MediaQuery.paddingOf(context).bottom,
+            ),
+          ),
         ],
       ),
     );

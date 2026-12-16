@@ -228,7 +228,12 @@ class _RecordsScreenState extends State<RecordsScreen> {
     );
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        20 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
@@ -321,7 +326,12 @@ class _RecordsScreenState extends State<RecordsScreen> {
     List<TimerRecord> records,
   ) {
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        20 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: records.length,
       itemBuilder: (context, index) {
         final record = records[index];

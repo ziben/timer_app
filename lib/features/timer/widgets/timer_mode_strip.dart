@@ -261,8 +261,8 @@ class _DurationPresetGrid extends StatelessWidget {
   final ValueChanged<int> onSelectPreset;
   final VoidCallback onPickCustom;
 
-  static const _columns = 3;
-  static const _gap = 8.0;
+  static const _columns = 6;
+  static const _gap = 6.0;
 
   String _formatCustom(int seconds) {
     final minutes = seconds ~/ 60;
@@ -295,7 +295,7 @@ class _DurationPresetGrid extends StatelessWidget {
         onTap: onPickCustom,
         value: hasCustom
             ? Text(customValue)
-            : const Icon(Icons.tune_rounded, size: 20),
+            : const Icon(Icons.tune_rounded, size: 18),
         unit: '自定义',
       ),
     ];
@@ -340,7 +340,7 @@ class _DurationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final radius = BorderRadius.circular(14);
+    final radius = BorderRadius.circular(12);
     final fg = selected ? Colors.white : palette.ink;
     final unitColor = selected
         ? Colors.white.withValues(alpha: 0.82)
@@ -361,9 +361,9 @@ class _DurationTile extends StatelessWidget {
             borderRadius: radius,
             onTap: enabled ? onTap : null,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 58),
+              constraints: const BoxConstraints(minHeight: 48),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -375,23 +375,23 @@ class _DurationTile extends StatelessWidget {
                         child: DefaultTextStyle.merge(
                           style: TextStyle(
                             color: fg,
-                            fontSize: 20,
+                            fontSize: 17,
                             fontWeight: FontWeight.w800,
-                            height: 1.1,
+                            height: 1.05,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                           child: value,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1),
                     Text(
                       unit,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: unitColor,
-                        fontSize: 11,
+                        fontSize: 10,
                         fontWeight: FontWeight.w700,
                       ),
                     ),

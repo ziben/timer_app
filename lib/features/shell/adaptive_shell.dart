@@ -105,7 +105,8 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
           LogicalKeyboardKey.keyS,
           control: true,
           shift: true,
-        ): () => _handleStopShortcut(context),
+        ): () =>
+            _handleStopShortcut(context),
         const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
             tabController.setIndex(0),
         const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
@@ -133,17 +134,16 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   ) {
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: LazyIndexedStack(
-        index: currentIndex,
-        children: _screens,
-      ),
+      extendBody: true,
+      body: LazyIndexedStack(index: currentIndex, children: _screens),
       bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+        minimum: const EdgeInsets.fromLTRB(24, 0, 24, 12),
         child: FrostedChromeBar(
-          borderRadius: BorderRadius.circular(28),
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          borderRadius: BorderRadius.circular(32),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           semanticLabel: '主导航',
           child: NavigationBar(
+            height: 64,
             selectedIndex: currentIndex,
             onDestinationSelected: (index) {
               if (index == currentIndex) return;
