@@ -25,19 +25,21 @@ class TimerModeStrip extends StatelessWidget {
     final palette = context.palette;
     final reduceMotion =
         MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final animDuration =
-        reduceMotion ? Duration.zero : const Duration(milliseconds: 220);
+    final animDuration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
 
     return Selector<
-        TimerProvider,
-        ({
-          bool locked,
-          bool isCountdown,
-          int durationSeconds,
-          bool pomodoroEnabled,
-          int breakDurationSeconds,
-          bool autoStartNextPhase,
-        })>(
+      TimerProvider,
+      ({
+        bool locked,
+        bool isCountdown,
+        int durationSeconds,
+        bool pomodoroEnabled,
+        int breakDurationSeconds,
+        bool autoStartNextPhase,
+      })
+    >(
       selector: (_, p) => (
         locked: p.isRunning || p.startTime != null || p.isBreakPhase,
         isCountdown: p.isCountdown,
@@ -95,50 +97,21 @@ class TimerModeStrip extends StatelessWidget {
                           ),
                         ),
                         if (state.isCountdown) ...[
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final minutes in _durations)
-                                ChoiceChip(
-                                  showCheckmark: true,
-                                  side: BorderSide.none,
-                                  backgroundColor: palette.canvas,
-                                  selectedColor: palette.accentSoft,
-                                  checkmarkColor: palette.accentStrong,
-                                  shape: const StadiumBorder(),
-                                  label: Text('$minutes 分钟'),
-                                  selected:
-                                      state.durationSeconds == minutes * 60,
-                                  onSelected: state.locked
-                                      ? null
-                                      : (_) {
-                                          AppHaptics.selection();
-                                          timerProvider.setCountdownDuration(
-                                            minutes * 60,
-                                          );
-                                        },
-                                ),
-                              OutlinedButton.icon(
-                                onPressed: state.locked
-                                    ? null
-                                    : () {
-                                        AppHaptics.selection();
-                                        onPickCustomDuration(timerProvider);
-                                      },
-                                icon: const Icon(Icons.tune_rounded, size: 17),
-                                label: const Text('自定义时长'),
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(0, 36),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  shape: const StadiumBorder(),
-                                ),
-                              ),
-                            ],
+                          const SizedBox(height: 12),
+                          _DurationPresetGrid(
+                            presets: _durations,
+                            durationSeconds: state.durationSeconds,
+                            enabled: !state.locked,
+                            onSelectPreset: (minutes) {
+                              AppHaptics.selection();
+                              timerProvider.setCountdownDuration(minutes * 60);
+                            },
+                            onPickCustom: () {
+                              AppHaptics.selection();
+                              onPickCustomDuration(timerProvider);
+                            },
                           ),
+                          const SizedBox(height: 12),
                           Divider(height: 1, color: palette.line),
                           const SizedBox(height: 8),
                           Row(
@@ -173,15 +146,15 @@ class TimerModeStrip extends StatelessWidget {
                                     label: Text('休 $minutes 分'),
                                     selected:
                                         state.breakDurationSeconds ~/ 60 ==
-                                            minutes,
+                                        minutes,
                                     onSelected: state.locked
                                         ? null
                                         : (_) {
                                             AppHaptics.selection();
                                             timerProvider
                                                 .setBreakDurationMinutes(
-                                              minutes,
-                                            );
+                                                  minutes,
+                                                );
                                           },
                                   ),
                                 FilterChip(
@@ -201,8 +174,10 @@ class TimerModeStrip extends StatelessWidget {
                           ],
                         ],
                         const SizedBox(height: 2),
-                        Selector<TimerProvider,
-                            ({bool enabled, String soundName})>(
+                        Selector<
+                          TimerProvider,
+                          ({bool enabled, String soundName})
+                        >(
                           selector: (_, p) => (
                             enabled: p.notificationEnabled,
                             soundName: p.alarmSoundName,
@@ -266,6 +241,167 @@ class TimerModeStrip extends StatelessWidget {
                 ),
         );
       },
+    );
+  }
+}
+
+/// 倒计时快捷时长：3 列等宽网格，末格为自定义（非预设时长时显示当前值并高亮）。
+class _DurationPresetGrid extends StatelessWidget {
+  const _DurationPresetGrid({
+    required this.presets,
+    required this.durationSeconds,
+    required this.enabled,
+    required this.onSelectPreset,
+    required this.onPickCustom,
+  });
+
+  final List<int> presets;
+  final int durationSeconds;
+  final bool enabled;
+  final ValueChanged<int> onSelectPreset;
+  final VoidCallback onPickCustom;
+
+  static const _columns = 3;
+  static const _gap = 8.0;
+
+  String _formatCustom(int seconds) {
+    final minutes = seconds ~/ 60;
+    final secs = seconds % 60;
+    return secs == 0
+        ? '$minutes'
+        : '$minutes:${secs.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isPreset = presets.any((m) => m * 60 == durationSeconds);
+    final hasCustom = !isPreset && durationSeconds > 0;
+    final customValue = _formatCustom(durationSeconds);
+
+    final tiles = <Widget>[
+      for (final minutes in presets)
+        _DurationTile(
+          semanticLabel: '$minutes 分钟',
+          selected: durationSeconds == minutes * 60,
+          enabled: enabled,
+          onTap: () => onSelectPreset(minutes),
+          value: Text('$minutes'),
+          unit: '分钟',
+        ),
+      _DurationTile(
+        semanticLabel: hasCustom ? '自定义时长，当前 $customValue 分钟' : '自定义时长',
+        selected: hasCustom,
+        enabled: enabled,
+        onTap: onPickCustom,
+        value: hasCustom
+            ? Text(customValue)
+            : const Icon(Icons.tune_rounded, size: 20),
+        unit: '自定义',
+      ),
+    ];
+
+    return Column(
+      children: [
+        for (var start = 0; start < tiles.length; start += _columns) ...[
+          if (start > 0) const SizedBox(height: _gap),
+          Row(
+            children: [
+              for (var i = start; i < start + _columns; i++) ...[
+                if (i > start) const SizedBox(width: _gap),
+                Expanded(
+                  child: i < tiles.length ? tiles[i] : const SizedBox.shrink(),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _DurationTile extends StatelessWidget {
+  const _DurationTile({
+    required this.semanticLabel,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+    required this.value,
+    required this.unit,
+  });
+
+  final String semanticLabel;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+  final Widget value;
+  final String unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final radius = BorderRadius.circular(14);
+    final fg = selected ? Colors.white : palette.ink;
+    final unitColor = selected
+        ? Colors.white.withValues(alpha: 0.82)
+        : palette.muted;
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      selected: selected,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.5,
+        child: Material(
+          color: selected ? palette.accent : palette.canvas,
+          borderRadius: radius,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: enabled ? onTap : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 58),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: IconTheme.merge(
+                        data: IconThemeData(color: fg),
+                        child: DefaultTextStyle.merge(
+                          style: TextStyle(
+                            color: fg,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            height: 1.1,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          child: value,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      unit,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: unitColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

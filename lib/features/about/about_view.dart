@@ -25,7 +25,8 @@ class AboutView extends StatelessWidget {
     AppHaptics.selection();
     await Clipboard.setData(
       ClipboardData(
-          text: '${AppConstants.appName} ${AppConstants.fullVersion}'),
+        text: '${AppConstants.appName} ${AppConstants.fullVersion}',
+      ),
     );
     if (!context.mounted) return;
     AppFeedback.showToast(context, '已复制版本信息');
@@ -33,25 +34,13 @@ class AboutView extends StatelessWidget {
 
   void _openLicensePage(BuildContext context) {
     AppHaptics.selection();
-    final palette = context.palette;
     showLicensePage(
       context: context,
       applicationName: AppConstants.appName,
       applicationVersion: AppConstants.fullVersion,
-      applicationIcon: Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: palette.accent,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: const Icon(
-            Icons.timer_rounded,
-            color: Colors.white,
-            size: 32,
-          ),
-        ),
+      applicationIcon: const Padding(
+        padding: EdgeInsets.only(bottom: 8),
+        child: _AppMark(size: 60),
       ),
     );
   }
@@ -67,15 +56,15 @@ class AboutView extends StatelessWidget {
         slivers: [
           SliverToBoxAdapter(child: _buildTopBar(context)),
           SliverToBoxAdapter(child: _buildHeroCard(context)),
-          SliverToBoxAdapter(child: _buildFeatureGrid(context)),
-          if (themeProvider != null)
-            SliverToBoxAdapter(
-              child: _buildAppearanceCard(context, themeProvider),
-            ),
-          SliverToBoxAdapter(child: _buildInfoCard(context)),
-          const SliverPadding(
-            padding: EdgeInsets.only(bottom: 20),
-          ),
+          if (themeProvider != null) ...[
+            const SliverToBoxAdapter(child: _SectionLabel('外观')),
+            SliverToBoxAdapter(child: _buildAppearanceCard(themeProvider)),
+          ],
+          const SliverToBoxAdapter(child: _SectionLabel('应用')),
+          SliverToBoxAdapter(child: _buildAppGroup(context)),
+          const SliverToBoxAdapter(child: _SectionLabel('数据与隐私')),
+          SliverToBoxAdapter(child: _buildDataGroup(context)),
+          const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
         ],
       ),
     );
@@ -114,10 +103,10 @@ class AboutView extends StatelessWidget {
     final palette = context.palette;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.fromLTRB(16, 26, 16, 16),
         decoration: BoxDecoration(
           color: palette.overviewBg,
           borderRadius: BorderRadius.circular(28),
@@ -129,72 +118,49 @@ class AboutView extends StatelessWidget {
             ),
           ],
         ),
-        child: Row(
+        child: Column(
           children: [
+            const ExcludeSemantics(child: _AppMark()),
+            const SizedBox(height: 14),
+            Text(
+              AppConstants.appName,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: palette.overviewFg,
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              AppConstants.appTagline,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: palette.overviewMuted,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
               decoration: BoxDecoration(
-                color: palette.accent,
-                borderRadius: BorderRadius.circular(20),
+                color: palette.accent.withValues(alpha: 0.28),
+                borderRadius: BorderRadius.circular(99),
               ),
-              child: const Icon(
-                Icons.timer_rounded,
-                color: Colors.white,
-                size: 30,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        AppConstants.appName,
-                        style: TextStyle(
-                          color: palette.overviewFg,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.5,
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.accent.withValues(alpha: 0.28),
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          'v${AppConstants.appVersion}',
-                          style: TextStyle(
-                            color: palette.overviewFg,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    AppConstants.appTagline,
-                    style: TextStyle(
-                      color: palette.overviewMuted,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
+              child: Text(
+                'v${AppConstants.appVersion}',
+                style: TextStyle(
+                  color: palette.overviewFg,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
+            const SizedBox(height: 22),
+            _buildFeatureGrid(context),
           ],
         ),
       ),
@@ -204,217 +170,247 @@ class AboutView extends StatelessWidget {
   Widget _buildFeatureGrid(BuildContext context) {
     final palette = context.palette;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      child: Column(
+    Widget pair(Widget a, Widget b) => IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _FeatureCard(
-                    icon: Icons.timer_outlined,
-                    iconBg: palette.accentSoft,
-                    iconColor: palette.accentStrong,
-                    title: '双模式计时',
-                    subtitle: '正倒计时与番茄循环',
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _FeatureCard(
-                    icon: Icons.insights_rounded,
-                    iconBg: palette.successSoft,
-                    iconColor: palette.success,
-                    title: '专注洞察',
-                    subtitle: '目标、趋势与标签分布',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _FeatureCard(
-                    icon: Icons.storage_rounded,
-                    iconBg: palette.warmSoft,
-                    iconColor: palette.warm,
-                    title: '本地优先',
-                    subtitle: 'SQLite 离线持久保存',
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _FeatureCard(
-                    icon: Icons.sync_alt_rounded,
-                    iconBg: palette.surfaceMuted,
-                    iconColor: palette.ink,
-                    title: '数据可控',
-                    subtitle: '支持 JSON 备份与导入',
-                  ),
-                ),
-              ],
-            ),
-          ),
+          Expanded(child: a),
+          const SizedBox(width: 10),
+          Expanded(child: b),
         ],
       ),
     );
+
+    return Column(
+      children: [
+        pair(
+          _FeatureTile(
+            icon: Icons.timer_outlined,
+            color: palette.accent,
+            title: '双模式计时',
+            subtitle: '正倒计时与番茄循环',
+          ),
+          _FeatureTile(
+            icon: Icons.insights_rounded,
+            color: palette.success,
+            title: '专注洞察',
+            subtitle: '目标、趋势与标签分布',
+          ),
+        ),
+        const SizedBox(height: 10),
+        pair(
+          _FeatureTile(
+            icon: Icons.storage_rounded,
+            color: palette.warm,
+            title: '本地优先',
+            subtitle: 'SQLite 离线持久保存',
+          ),
+          _FeatureTile(
+            icon: Icons.sync_alt_rounded,
+            color: palette.overviewFg,
+            title: '数据可控',
+            subtitle: '支持 JSON 备份与导入',
+          ),
+        ),
+      ],
+    );
   }
 
-  Widget _buildAppearanceCard(
-    BuildContext context,
-    ThemeProvider themeProvider,
-  ) {
-    final palette = context.palette;
-
+  Widget _buildAppearanceCard(ThemeProvider themeProvider) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: InstrumentCard(
         borderRadius: 24,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '外观模式',
-              style: TextStyle(
-                color: palette.ink,
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
+        padding: const EdgeInsets.all(10),
+        child: SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<ThemeMode>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: ThemeMode.system, label: Text('跟随系统')),
+              ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
+              ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
+            ],
+            selected: {themeProvider.themeMode},
+            onSelectionChanged: (selection) {
+              AppHaptics.selection();
+              themeProvider.setThemeMode(selection.first);
+            },
+            style: const ButtonStyle(
+              padding: WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 4),
               ),
             ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<ThemeMode>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(
-                    value: ThemeMode.system,
-                    label: Text('跟随系统'),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.light,
-                    label: Text('浅色'),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.dark,
-                    label: Text('深色'),
-                  ),
-                ],
-                selected: {themeProvider.themeMode},
-                onSelectionChanged: (selection) {
-                  AppHaptics.selection();
-                  themeProvider.setThemeMode(selection.first);
-                },
-                style: const ButtonStyle(
-                  padding: WidgetStatePropertyAll(
-                      EdgeInsets.symmetric(horizontal: 4)),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildInfoCard(BuildContext context) {
+  Widget _buildAppGroup(BuildContext context) {
+    final palette = context.palette;
+
+    return _GroupCard(
+      children: [
+        _InfoRow(
+          icon: Icons.tag_rounded,
+          title: '版本',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  AppConstants.fullVersion,
+                  overflow: TextOverflow.ellipsis,
+                  style: _trailingStyle(palette, tabular: true),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.copy_rounded, size: 16, color: palette.muted),
+            ],
+          ),
+          onTap: () => _copyVersion(context),
+        ),
+        const _UpdateRow(),
+        _InfoRow(
+          icon: Icons.description_outlined,
+          title: '开源许可',
+          trailing: Icon(
+            Icons.chevron_right_rounded,
+            size: 20,
+            color: palette.muted,
+          ),
+          onTap: () => _openLicensePage(context),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDataGroup(BuildContext context) {
+    final palette = context.palette;
+
+    return _GroupCard(
+      children: [
+        _InfoRow(
+          icon: Icons.folder_outlined,
+          title: '本地数据',
+          trailing: Selector<RecordsProvider, ({int totalCount, int dayCount})>(
+            selector: (_, p) => (
+              totalCount: p.totalRecordsCount,
+              dayCount: p.dailyStats.length,
+            ),
+            builder: (_, data, _) {
+              final label = data.totalCount == 0
+                  ? '暂无记录'
+                  : '${data.totalCount} 条 · ${data.dayCount} 天';
+              return Text(label, style: _trailingStyle(palette, tabular: true));
+            },
+          ),
+        ),
+        _InfoRow(
+          icon: Icons.shield_outlined,
+          title: '数据存储',
+          trailing: Text('仅保存在本机', style: _trailingStyle(palette)),
+        ),
+      ],
+    );
+  }
+}
+
+TextStyle _trailingStyle(AppPalette palette, {bool tabular = false}) {
+  return TextStyle(
+    color: palette.muted,
+    fontSize: 13,
+    fontWeight: FontWeight.w700,
+    fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
+  );
+}
+
+class _AppMark extends StatelessWidget {
+  const _AppMark({this.size = 72});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [palette.accent, palette.accentStrong],
+        ),
+        borderRadius: BorderRadius.circular(size * 0.3),
+        boxShadow: [
+          BoxShadow(
+            color: palette.accent.withValues(alpha: 0.35),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Icon(Icons.timer_rounded, color: Colors.white, size: size * 0.52),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text,
+          style: TextStyle(
+            color: context.palette.muted,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupCard extends StatelessWidget {
+  const _GroupCard({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
     final palette = context.palette;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: InstrumentCard(
         borderRadius: 24,
         padding: EdgeInsets.zero,
-        child: Column(
-          children: [
-            _InfoRow(
-              icon: Icons.tag_rounded,
-              title: '版本',
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      AppConstants.fullVersion,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: palette.muted,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(
-                    Icons.copy_rounded,
-                    size: 16,
-                    color: palette.muted,
-                  ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(23),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0)
+                    Divider(height: 1, indent: 64, color: palette.line),
+                  children[i],
                 ],
-              ),
-              onTap: () => _copyVersion(context),
+              ],
             ),
-            Divider(height: 1, indent: 56, color: palette.line),
-            const _UpdateRow(),
-            Divider(height: 1, indent: 56, color: palette.line),
-            _InfoRow(
-              icon: Icons.folder_outlined,
-              title: '本地数据',
-              trailing:
-                  Selector<RecordsProvider, ({int totalCount, int dayCount})>(
-                selector: (_, p) => (
-                  totalCount: p.totalRecordsCount,
-                  dayCount: p.dailyStats.length,
-                ),
-                builder: (_, data, __) {
-                  final label = data.totalCount == 0
-                      ? '暂无记录'
-                      : '${data.totalCount} 条 · ${data.dayCount} 天';
-                  return Text(
-                    label,
-                    style: TextStyle(
-                      color: palette.muted,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  );
-                },
-              ),
-            ),
-            Divider(height: 1, indent: 56, color: palette.line),
-            _InfoRow(
-              icon: Icons.shield_outlined,
-              title: '数据存储',
-              trailing: Text(
-                '仅保存在本机',
-                style: TextStyle(
-                  color: palette.muted,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            Divider(height: 1, indent: 56, color: palette.line),
-            _InfoRow(
-              icon: Icons.description_outlined,
-              title: '开源许可',
-              trailing: Icon(
-                Icons.chevron_right_rounded,
-                size: 20,
-                color: palette.muted,
-              ),
-              onTap: () => _openLicensePage(context),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -450,11 +446,7 @@ class _UpdateRowState extends State<_UpdateRow> {
                 color: palette.accentStrong,
               ),
             )
-          : Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
-              color: palette.muted,
-            ),
+          : Icon(Icons.chevron_right_rounded, size: 20, color: palette.muted),
       onTap: _busy
           ? null
           : () {
@@ -465,18 +457,16 @@ class _UpdateRowState extends State<_UpdateRow> {
   }
 }
 
-class _FeatureCard extends StatelessWidget {
-  const _FeatureCard({
+class _FeatureTile extends StatelessWidget {
+  const _FeatureTile({
     required this.icon,
-    required this.iconBg,
-    required this.iconColor,
+    required this.color,
     required this.title,
     required this.subtitle,
   });
 
   final IconData icon;
-  final Color iconBg;
-  final Color iconColor;
+  final Color color;
   final String title;
   final String subtitle;
 
@@ -484,37 +474,36 @@ class _FeatureCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
 
-    return InstrumentCard(
-      borderRadius: 22,
-      padding: const EdgeInsets.all(16),
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.overviewFg.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: palette.overviewFg.withValues(alpha: 0.08)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: iconBg,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: iconColor, size: 20),
-          ),
-          const SizedBox(height: 12),
+          Icon(icon, color: color, size: 20),
+          const SizedBox(height: 10),
           Text(
             title,
             style: TextStyle(
-              color: palette.ink,
-              fontSize: 14,
+              color: palette.overviewFg,
+              fontSize: 13.5,
               fontWeight: FontWeight.w800,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Text(
             subtitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: palette.muted,
-              fontSize: 12,
+              color: palette.overviewMuted,
+              fontSize: 11.5,
               fontWeight: FontWeight.w600,
+              height: 1.3,
             ),
           ),
         ],
@@ -541,12 +530,20 @@ class _InfoRow extends StatelessWidget {
     final palette = context.palette;
 
     final content = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 52),
+      constraints: const BoxConstraints(minHeight: 56),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         child: Row(
           children: [
-            Icon(icon, color: palette.accentStrong, size: 20),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: palette.accentSoft,
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(icon, color: palette.accentStrong, size: 18),
+            ),
             const SizedBox(width: 14),
             Text(
               title,
@@ -558,10 +555,7 @@ class _InfoRow extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: trailing,
-              ),
+              child: Align(alignment: Alignment.centerRight, child: trailing),
             ),
           ],
         ),
@@ -572,9 +566,6 @@ class _InfoRow extends StatelessWidget {
       return content;
     }
 
-    return InkWell(
-      onTap: onTap,
-      child: content,
-    );
+    return InkWell(onTap: onTap, child: content);
   }
 }

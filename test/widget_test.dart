@@ -1033,6 +1033,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('计时助手'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('暂无记录'), 200);
       expect(find.text('暂无记录'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
