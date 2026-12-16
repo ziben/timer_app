@@ -132,14 +132,13 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
     int currentIndex,
   ) {
     return Scaffold(
-      extendBody: true,
       backgroundColor: Colors.transparent,
       body: LazyIndexedStack(
         index: currentIndex,
         children: _screens,
       ),
       bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        minimum: const EdgeInsets.fromLTRB(16, 6, 16, 12),
         child: FrostedChromeBar(
           borderRadius: BorderRadius.circular(28),
           padding: const EdgeInsets.symmetric(horizontal: 4),

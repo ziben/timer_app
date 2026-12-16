@@ -109,7 +109,8 @@ class _TactileButtonState extends State<TactileButton> {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final enabled = widget.onPressed != null;
-    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
     final bg = enabled
         ? (widget.backgroundColor ??
@@ -155,20 +156,23 @@ class _TactileButtonState extends State<TactileButton> {
               borderRadius: BorderRadius.circular(AppRadius.xxl),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
+                  horizontal: 14,
                   vertical: 14,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(widget.icon, color: fg, size: 19),
                     const SizedBox(width: 8),
-                    Text(
-                      widget.label,
-                      style: TextStyle(
-                        color: fg,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                    Flexible(
+                      child: Text(
+                        widget.label,
+                        style: TextStyle(
+                          color: fg,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
                       ),
                     ),
                   ],
@@ -205,13 +209,12 @@ class TactileIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final fg = foregroundColor ?? palette.ink;
-    final bg = backgroundColor ?? palette.surfaceMuted.withValues(alpha: 0.65);
+    final bg = backgroundColor ?? palette.surface.withValues(alpha: 0.85);
 
     return DecoratedBox(
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: palette.line.withValues(alpha: 0.7)),
+        shape: BoxShape.circle,
       ),
       child: IconButton(
         onPressed: onPressed,

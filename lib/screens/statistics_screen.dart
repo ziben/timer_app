@@ -190,7 +190,7 @@ class StatisticsScreen extends StatelessWidget {
                   ),
                 SliverToBoxAdapter(child: _buildSectionTitle(context)),
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
                   sliver: SliverList.builder(
                     itemCount: data.dailyStatsEntries.length,
                     itemBuilder: (context, index) {
@@ -201,7 +201,8 @@ class StatisticsScreen extends StatelessWidget {
                         entry.value,
                         onTap: tabController == null
                             ? null
-                            : () => tabController.jumpToRecords(date: entry.key),
+                            : () =>
+                                tabController.jumpToRecords(date: entry.key),
                       );
                     },
                   ),
@@ -225,11 +226,10 @@ class StatisticsScreen extends StatelessWidget {
     return SafeArea(
       bottom: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-        child: InstrumentCard(
-          borderRadius: 24,
-          padding: const EdgeInsets.fromLTRB(18, 10, 10, 10),
-          semanticLabel: '统计工具栏',
+        padding: const EdgeInsets.fromLTRB(20, 18, 16, 16),
+        child: Semantics(
+          container: true,
+          label: '统计工具栏',
           child: Row(
             children: [
               Expanded(
@@ -237,7 +237,7 @@ class StatisticsScreen extends StatelessWidget {
                   '统计',
                   style: TextStyle(
                     color: palette.ink,
-                    fontSize: 22,
+                    fontSize: 26,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -333,8 +333,8 @@ class StatisticsScreen extends StatelessWidget {
                 Text(
                   date,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ],
             ),

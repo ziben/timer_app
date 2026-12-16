@@ -74,7 +74,7 @@ class AboutView extends StatelessWidget {
             ),
           SliverToBoxAdapter(child: _buildInfoCard(context)),
           const SliverPadding(
-            padding: EdgeInsets.only(bottom: 120),
+            padding: EdgeInsets.only(bottom: 20),
           ),
         ],
       ),
@@ -87,11 +87,10 @@ class AboutView extends StatelessWidget {
     return SafeArea(
       bottom: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-        child: InstrumentCard(
-          borderRadius: 24,
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 10),
-          semanticLabel: '关于工具栏',
+        padding: const EdgeInsets.fromLTRB(20, 18, 16, 16),
+        child: Semantics(
+          container: true,
+          label: '关于工具栏',
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
             child: Align(
@@ -100,7 +99,7 @@ class AboutView extends StatelessWidget {
                 '关于',
                 style: TextStyle(
                   color: palette.ink,
-                  fontSize: 22,
+                  fontSize: 26,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -293,6 +292,7 @@ class AboutView extends StatelessWidget {
             SizedBox(
               width: double.infinity,
               child: SegmentedButton<ThemeMode>(
+                showSelectedIcon: false,
                 segments: const [
                   ButtonSegment(
                     value: ThemeMode.system,
@@ -313,7 +313,8 @@ class AboutView extends StatelessWidget {
                   themeProvider.setThemeMode(selection.first);
                 },
                 style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact,
+                  padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 4)),
                 ),
               ),
             ),

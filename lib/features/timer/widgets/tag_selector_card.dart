@@ -75,7 +75,7 @@ class _TagSelectorCardState extends State<TagSelectorCard> {
                 children: [
                   Expanded(
                     child: Text(
-                      '这段时间做什么？',
+                      '专注标签',
                       style: TextStyle(
                         color: palette.ink,
                         fontSize: 16,
@@ -84,7 +84,7 @@ class _TagSelectorCardState extends State<TagSelectorCard> {
                     ),
                   ),
                   Text(
-                    '可选',
+                    '可多选',
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                 ],
@@ -93,7 +93,7 @@ class _TagSelectorCardState extends State<TagSelectorCard> {
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
-                  runSpacing: 8,
+                  runSpacing: 4,
                   children: timerProvider.tags.map((tag) {
                     final colors = AppTagColors.resolve(tag, brightness);
                     return InputChip(
@@ -115,7 +115,7 @@ class _TagSelectorCardState extends State<TagSelectorCard> {
                   }).toList(),
                 ),
               ],
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -130,7 +130,8 @@ class _TagSelectorCardState extends State<TagSelectorCard> {
                         timerProvider.setTags([...timerProvider.tags, tag]);
                       },
                       backgroundColor: palette.canvas,
-                      side: BorderSide(color: palette.line),
+                      side: BorderSide.none,
+                      shape: const StadiumBorder(),
                       labelStyle: TextStyle(
                         color: palette.muted,
                         fontWeight: FontWeight.w700,
@@ -170,7 +171,8 @@ class _TagSelectorCardState extends State<TagSelectorCard> {
                         AppHaptics.selection();
                         setState(() => _isAddingTag = true);
                       },
-                      backgroundColor: palette.surface,
+                      backgroundColor: palette.accentSoft,
+                      borderColor: Colors.transparent,
                       foregroundColor: palette.accentStrong,
                     ),
                 ],

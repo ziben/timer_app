@@ -61,21 +61,25 @@ class TimerControlsBar extends StatelessWidget {
         final startIcon =
             state.isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded;
 
+        final primaryButton = TactileButton(
+          label: startLabel,
+          icon: startIcon,
+          onPressed: startAction,
+          backgroundColor:
+              state.isRunning ? Colors.white : AppColors.dialAccent,
+          foregroundColor: const Color(0xFF102839),
+          isPrimary: true,
+        );
+
+        if (!state.hasStarted && !state.isBreakPhase) return primaryButton;
+
         if (state.isBreakPhase) {
           return Wrap(
             alignment: WrapAlignment.center,
             spacing: 10,
             runSpacing: 10,
             children: [
-              TactileButton(
-                label: startLabel,
-                icon: startIcon,
-                onPressed: startAction,
-                backgroundColor:
-                    state.isRunning ? palette.warmSoft : palette.accent,
-                foregroundColor: state.isRunning ? palette.ink : Colors.white,
-                isPrimary: !state.isRunning,
-              ),
+              primaryButton,
               TactileButton(
                 label: '跳过休息',
                 icon: Icons.skip_next_rounded,
@@ -112,43 +116,33 @@ class TimerControlsBar extends StatelessWidget {
           spacing: 10,
           runSpacing: 10,
           children: [
-            TactileButton(
-              label: startLabel,
-              icon: startIcon,
-              onPressed: startAction,
-              backgroundColor:
-                  state.isRunning ? palette.warmSoft : palette.accent,
-              foregroundColor: state.isRunning ? palette.ink : Colors.white,
-              isPrimary: !state.isRunning,
-            ),
+            primaryButton,
             TactileButton(
               label: '停止并保存',
               icon: Icons.stop_rounded,
-              onPressed:
-                  !state.hasStarted ? null : () => onStopPressed(timerProvider),
-              backgroundColor: palette.dangerSoft,
-              foregroundColor: palette.danger,
-              borderColor: palette.danger.withValues(alpha: 0.25),
+              onPressed: () => onStopPressed(timerProvider),
+              backgroundColor: Colors.white12,
+              foregroundColor: Colors.white,
+              borderColor: Colors.white30,
             ),
-            TactileIconButton(
-              icon: Icons.restart_alt_rounded,
-              tooltip: '重置当前计时',
-              onPressed: (state.hasElapsed && !state.isRunning)
-                  ? () async {
-                      final confirmed = await AppDialog.confirm(
-                        context,
-                        icon: Icons.restart_alt_rounded,
-                        title: '重置当前计时？',
-                        message: '本次计时尚未保存，重置后将丢失。想保留请选择“停止并保存”。',
-                        confirmLabel: '重置',
-                        destructive: true,
-                      );
-                      if (!confirmed) return;
-                      timerProvider.resetTimer();
-                      onResetPressed();
-                    }
-                  : null,
-            ),
+            if (!state.isRunning && state.hasElapsed)
+              TactileIconButton(
+                icon: Icons.restart_alt_rounded,
+                tooltip: '重置当前计时',
+                onPressed: () async {
+                  final confirmed = await AppDialog.confirm(
+                    context,
+                    icon: Icons.restart_alt_rounded,
+                    title: '重置当前计时？',
+                    message: '本次计时尚未保存，重置后将丢失。想保留请选择“停止并保存”。',
+                    confirmLabel: '重置',
+                    destructive: true,
+                  );
+                  if (!confirmed) return;
+                  timerProvider.resetTimer();
+                  onResetPressed();
+                },
+              ),
           ],
         );
       },

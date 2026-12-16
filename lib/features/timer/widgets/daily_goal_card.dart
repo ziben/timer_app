@@ -88,18 +88,21 @@ class DailyGoalCard extends StatelessWidget {
                               color: palette.success,
                             ),
                           ],
-                          const Spacer(),
-                          Text(
-                            '${TimeFormatter.formatDurationCompactChinese(data.todayTotal)} / ${data.goalMinutes}分钟 · ${(data.progress * 100).round()}%',
-                            style: TextStyle(
-                              color: data.reached
-                                  ? palette.success
-                                  : palette.accentStrong,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${TimeFormatter.formatDurationCompactChinese(data.todayTotal)} / ${data.goalMinutes}分钟 · ${(data.progress * 100).round()}%',
+                              textAlign: TextAlign.end,
+                              style: TextStyle(
+                                color: data.reached
+                                    ? palette.success
+                                    : palette.accentStrong,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
                           ),
                         ],

@@ -228,7 +228,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     );
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
@@ -321,7 +321,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     List<TimerRecord> records,
   ) {
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
       itemCount: records.length,
       itemBuilder: (context, index) {
         final record = records[index];
@@ -330,8 +330,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
           onEditTags: () => _showEditTagsSheet(recordsProvider, record),
           onDeleteConfirmedDialog: () =>
               _deleteRecordWithDialog(recordsProvider, record),
-          onSwipeDelete: () =>
-              _performDeleteWithUndo(recordsProvider, record),
+          onSwipeDelete: () => _performDeleteWithUndo(recordsProvider, record),
         );
       },
     );
@@ -358,11 +357,10 @@ class _RecordsScreenState extends State<RecordsScreen> {
               SafeArea(
                 bottom: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                  child: InstrumentCard(
-                    borderRadius: 24,
-                    padding: const EdgeInsets.fromLTRB(18, 10, 10, 10),
-                    semanticLabel: '记录工具栏',
+                  padding: const EdgeInsets.fromLTRB(20, 18, 16, 12),
+                  child: Semantics(
+                    container: true,
+                    label: '记录工具栏',
                     child: Row(
                       children: [
                         Expanded(
@@ -370,7 +368,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
                             '记录',
                             style: TextStyle(
                               color: palette.ink,
-                              fontSize: 22,
+                              fontSize: 26,
                               fontWeight: FontWeight.w800,
                             ),
                           ),

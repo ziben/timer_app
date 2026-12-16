@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static const canvas = Color(0xFFF4F5F7);
+  static const dialAccent = Color(0xFF82F0D1);
+  static const canvas = Color(0xFFF3F6FA);
   static const surface = Color(0xFFFFFFFF);
   static const surfaceMuted = Color(0xFFEBEEF3);
   static const ink = Color(0xFF0F172A);
-  static const muted = Color(0xFF64748B);
+  static const muted = Color(0xFF53637A);
   static const accent = Color(0xFF2563EB);
   static const accentStrong = Color(0xFF1D4ED8);
   static const accentSoft = Color(0xFFDBEAFE);
@@ -89,9 +90,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
     glassTint: Colors.white,
     glassHighlight: Color(0x88FFFFFF),
     glassShadow: Color(0x140F172A),
-    orbPrimary: Color(0x182563EB),
-    orbSecondary: Color(0x14D97706),
-    overviewBg: Color(0xFF0F172A),
+    orbPrimary: Color(0x162563EB),
+    orbSecondary: Color(0x142BC7AC),
+    overviewBg: Color(0xFF162441),
     overviewFg: Colors.white,
     overviewMuted: Color(0xB8FFFFFF),
   );
@@ -116,7 +117,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     glassHighlight: Color(0x28FFFFFF),
     glassShadow: Color(0x47000000),
     orbPrimary: Color(0x1E3B82F6),
-    orbSecondary: Color(0x16F59E0B),
+    orbSecondary: Color(0x162BC7AC),
     overviewBg: Color(0xFF131C31),
     overviewFg: Color(0xFFF8FAFC),
     overviewMuted: Color(0xB8F8FAFC),
@@ -307,7 +308,18 @@ ThemeData _buildThemeFromPalette(AppPalette palette, Brightness brightness) {
         borderSide: BorderSide(color: palette.accent, width: 1.8),
       ),
     ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        backgroundColor: palette.surfaceMuted,
+        foregroundColor: palette.muted,
+        selectedBackgroundColor: palette.accentSoft,
+        selectedForegroundColor: palette.accentStrong,
+        side: BorderSide.none,
+        minimumSize: const Size(0, 48),
+      ),
+    ),
     navigationBarTheme: NavigationBarThemeData(
+      height: 68,
       backgroundColor: Colors.transparent,
       elevation: 0,
       indicatorColor: palette.accentSoft,

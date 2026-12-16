@@ -228,7 +228,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
           const SliverToBoxAdapter(child: TodayRecordsHeader()),
           const TodayRecordsSliverList(),
           const SliverPadding(
-            padding: EdgeInsets.only(bottom: 120),
+            padding: EdgeInsets.only(bottom: 20),
           ),
         ],
       ),
@@ -242,11 +242,10 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     return SafeArea(
       bottom: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-        child: InstrumentCard(
-          borderRadius: 24,
-          padding: const EdgeInsets.fromLTRB(18, 10, 10, 10),
-          semanticLabel: '计时器工具栏',
+        padding: const EdgeInsets.fromLTRB(20, 12, 16, 4),
+        child: Semantics(
+          container: true,
+          label: '计时器工具栏',
           child: Row(
             children: [
               Expanded(
@@ -255,12 +254,16 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
                   children: [
                     Text(
                       '今天',
-                      style: Theme.of(context).textTheme.titleLarge,
+                      style: Theme.of(context).textTheme.headlineMedium,
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      dateLabel,
-                      style: Theme.of(context).textTheme.bodyMedium,
+                    Wrap(
+                      spacing: 4,
+                      children: [
+                        for (final part in dateLabel.split(' '))
+                          Text(part,
+                              style: Theme.of(context).textTheme.bodyMedium),
+                      ],
                     ),
                   ],
                 ),
